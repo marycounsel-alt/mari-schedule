@@ -5,7 +5,7 @@
 //  - 인터넷이 끊기면 마지막으로 받아둔 화면을 대신 보여줍니다.
 //  - 파이어베이스·구글 폰트 같은 바깥 주소는 건드리지 않습니다. (실시간 동기화를 막으면 안 되니까요)
 
-var CACHE = 'mari-schedule-v3';
+var CACHE = 'mari-schedule-v4';
 
 self.addEventListener('install', function(){
   self.skipWaiting();
@@ -46,8 +46,14 @@ self.addEventListener('fetch', function(e){
   try { url = new URL(req.url); } catch(err){ return; }
   if(url.origin !== self.location.origin) return;   // 바깥 주소는 그대로 통과
 
+  // 브라우저가 들고 있는 예전 사본을 쓰지 않도록 항상 서버에 새로 물어봅니다.
+  // 이게 없으면 새 파일을 올려도 한참 동안 예전 화면이 보여요.
+  var fresh;
+  try { fresh = fetch(req, { cache: 'no-store' }); }
+  catch (err) { fresh = fetch(req); }
+
   e.respondWith(
-    fetch(req).then(function(res){
+    fresh.then(function(res){
       if(res && res.ok){
         var copy = res.clone();
         caches.open(CACHE).then(function(c){ c.put(req, copy); }).catch(function(){});

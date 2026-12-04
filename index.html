@@ -252,6 +252,7 @@
   .drawer-item.danger{ color:var(--danger); }
   .drawer-sep{ height:1px; background:var(--line); margin:8px 4px; }
   .drawer-note{ padding:11px 14px; font-size:.86rem; color:var(--ink-faint); font-weight:600; }
+  .drawer-ver{ padding:14px 14px 4px; font-size:.72rem; color:var(--ink-faint); opacity:.75; }
   /* ---- 오늘 일정 한 줄 ---- */
   .today-brief{
     display:flex; align-items:center; gap:8px; flex-wrap:wrap;
@@ -2925,6 +2926,7 @@
       html += '<div class="drawer-note">🔕 알림이 차단돼 있어요</div>';
     }
     html += '<button class="drawer-item danger" id="drawer-logout">로그아웃</button>';
+    html += '<div class="drawer-ver">버전 '+esc(APP_VERSION)+'</div>';
     html += '</div></div>';
     return html;
   }
@@ -3096,6 +3098,9 @@
       2. 오늘 예약이 있는 사람만 찾습니다. 그래서 오늘 안 오는 아이는 아예 안 나와요.
      출석은 그날 일정 문서에 attendedAt 을 적는 것으로 끝납니다.
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
+  // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
+  // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
+  var APP_VERSION = '2026-12-04 a';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
