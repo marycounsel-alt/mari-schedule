@@ -401,6 +401,8 @@
     background:var(--surface); border:2px solid var(--line-strong); border-radius:14px;
   }
   .kiosk-search input:focus{ outline:none; border-color:var(--accent); }
+  /* 안내글은 길어서 조금 작게 — 좁은 화면에서도 끝까지 보이게 */
+  .kiosk-search input::placeholder{ font-size:1.02rem; color:var(--ink-faint); }
   .kiosk-clear[hidden]{ display:none; }
   .kiosk-clear{
     position:absolute; right:10px; top:50%; transform:translateY(-50%);
@@ -3267,7 +3269,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-04 i';
+  var APP_VERSION = '2026-12-05 a';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -3352,7 +3354,7 @@
 
     html += '<div class="kiosk-form">';
     html += '<div class="kiosk-search">';
-    html += '<input id="kiosk-q" autocomplete="off" inputmode="text" placeholder="예: 김민수 또는 5432" value="'+esc(state.attendQuery||'')+'"/>';
+    html += '<input id="kiosk-q" autocomplete="off" inputmode="text" placeholder="이름 또는 휴대폰 번호 뒤 4자리로 검색하세요" value="'+esc(state.attendQuery||'')+'"/>';
     html += '<button class="kiosk-clear" id="kiosk-clear" aria-label="지우기"'+
       (state.attendQuery?'':' hidden')+'>&times;</button>';
     html += '</div>';
