@@ -300,7 +300,7 @@
   .kiosk-title{ margin:6px 0 0; font-size:1.9rem; letter-spacing:-.02em; color:var(--ink); }
   .kiosk-sub{ margin:8px 0 0; font-size:.98rem; color:var(--ink-soft); }
   /* 주차 등록 */
-  .kiosk-foot{ margin-top:auto; padding-top:24px; text-align:center; }
+  .kiosk-foot{ margin-top:20px; text-align:center; }
   .kiosk-park{
     display:inline-flex; align-items:center; justify-content:center; gap:9px;
     padding:14px 26px; border-radius:999px; text-decoration:none;
@@ -309,34 +309,6 @@
   }
   .kiosk-park:active{ background:var(--accent-soft); }
   .kiosk-park-sub{ margin-top:9px; font-size:.8rem; color:var(--ink-faint); }
-  /* 주차 등록 창 — 출석 화면 위를 통째로 덮습니다 */
-  .park-layer{
-    position:fixed; inset:0; z-index:90; display:flex; flex-direction:column;
-    background:var(--bg);
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-  .park-bar{
-    flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px;
-    padding:12px 16px; background:var(--surface); border-bottom:1px solid var(--line);
-  }
-  .park-bar-title{ font-size:1.05rem; font-weight:800; color:var(--ink); }
-  .park-close{
-    flex:none; padding:11px 20px; border-radius:999px; border:none;
-    background:var(--accent); color:var(--accent-ink);
-    font-family:inherit; font-size:.95rem; font-weight:800; cursor:pointer;
-  }
-  .park-frame{ flex:1; width:100%; border:none; background:#fff; }
-  .park-hint{
-    flex:none; padding:10px 16px; text-align:center;
-    font-size:.8rem; color:var(--ink-faint); background:var(--surface);
-    border-top:1px solid var(--line);
-  }
-  .park-alt{
-    margin-left:10px; border:none; background:none; padding:4px 2px;
-    font-family:inherit; font-size:.8rem; color:var(--accent);
-    font-weight:700; text-decoration:underline; cursor:pointer;
-  }
   .kiosk-search{ position:relative; }
   .kiosk-search input{
     width:100%; box-sizing:border-box; padding:18px 48px 18px 20px;
@@ -377,7 +349,7 @@
   .kiosk-state.ok{ color:var(--accent); }
   .kiosk-state.off{ color:var(--ink-faint); }
   .kiosk-exit{
-    margin:14px auto 0; padding:10px 18px;
+    margin:auto auto 0; padding:10px 18px;
     border:none; background:none; color:var(--ink-faint);
     font-family:inherit; font-size:.78rem; cursor:pointer;
   }
@@ -1021,9 +993,21 @@
     const auth = getAuth(app);
     // 로컬 캐시를 켜두면 두 번째 접속부터는 바뀐 것만 받아와서
     // 무료 사용량을 훨씬 아끼고 화면도 빨리 떠요.
-    const fs = initializeFirestore(app, {
-      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-    });
+    //
+    // 다만 "여러 탭 동시 캐시"는 사파리(아이폰·아이패드)에서 지원하지 않습니다.
+    // 그대로 두면 앱이 아예 안 켜져서, 되는 방식으로 한 단계씩 내려갑니다.
+    //   1) 여러 탭 캐시  ->  2) 한 탭 캐시  ->  3) 캐시 없이 (그래도 잘 돌아갑니다)
+    let fs = null;
+    const tries = [
+      () => initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }),
+      () => initializeFirestore(app, { localCache: persistentLocalCache() }),
+      () => initializeFirestore(app, {})
+    ];
+    let lastErr = null;
+    for (const t of tries) {
+      try { fs = t(); break; } catch (e) { lastErr = e; }
+    }
+    if (!fs) throw (lastErr || new Error('Firestore 초기화 실패'));
 
     const seg = (p) => String(p).split('/').filter(Boolean);
     const wrapDoc = (s) => ({
@@ -1098,6 +1082,7 @@
     window.dispatchEvent(new Event('mari-backend-ready'));
   } catch (e) {
     console.error('Firebase 초기화 실패:', e);
+    window.__mariInitError = (e && (e.code || e.message)) ? String(e.code || e.message) : String(e);
     window.dispatchEvent(new Event('mari-backend-failed'));
   }
 </script>
@@ -1640,7 +1625,6 @@
     attendQuery: '',          // 이름 또는 전화 뒷자리
     attendDone: null,         // 방금 출석 처리한 사람 (큰 확인 화면)
     attendBusy: false,
-    parkOpen: false,          // 주차 등록 창이 출석 화면 위에 떠 있는가
     attendUnlock: false,      // 잠금 해제 창이 열려 있는가
     attendUnlockErr: '',
     commentBusy: false, commentError: '',
@@ -1757,7 +1741,6 @@
 
   function clearKiosk(){
     state.kiosk = false;
-    state.parkOpen = false;
     state.attendQuery = '';
     state.attendDone = null;
     state.attendUnlock = false;
@@ -2517,7 +2500,6 @@
     if(state.kiosk){              // 출석 화면 — 뒤로가기를 먹고 제자리에 둡니다
       navLen = 0;
       try{ history.pushState({ mari:1 }, ''); navLen = 1; }catch(e){}
-      if(state.parkOpen) closePark();   // 주차 창이 떠 있으면 그것만 닫아줍니다
       return;
     }
     if(navDepth() === 0) return;   // 달력 맨 앞 — 앱이 닫히도록 둡니다
@@ -2578,8 +2560,16 @@
   function tplUnavailable(){
     return '<div class="wrap auth-shell"><div class="card">' +
       '<div class="brand-eyebrow">상담 일정 공유판</div>' +
-      '<h1 style="margin-top:8px;font-size:1.35rem;">이 화면에서는 데이터를 불러올 수 없어요</h1>' +
-      '<p class="muted" style="margin-top:10px;line-height:1.6;">이 페이지는 조직 내부용 공유 일정판이에요. Claude 앱에서 로그인한 상태로 열어야 조직과 일정을 확인할 수 있어요.</p>' +
+      '<h1 style="margin-top:8px;font-size:1.35rem;">연결할 수 없어요</h1>' +
+      '<p class="muted" style="margin-top:10px;line-height:1.7;">인터넷 연결을 확인한 뒤 다시 시도해주세요.<br/>' +
+      '계속 이러면 아래를 한 번씩 확인해보세요.</p>' +
+      '<ul class="muted" style="margin:12px 0 0;padding-left:18px;line-height:1.9;font-size:.86rem;text-align:left;">' +
+      '<li>주소가 <b>https</b> 로 시작하는지</li>' +
+      '<li>사생활 보호 모드(시크릿 창)가 아닌지</li>' +
+      '<li>설정에서 <b>쿠키·사이트 데이터 차단</b>이 켜져 있지 않은지</li>' +
+      '<li>광고 차단 앱이 이 사이트를 막고 있지 않은지</li>' +
+      '</ul>' +
+      (window.__mariInitError ? '<p class="muted" style="margin-top:12px;font-size:.76rem;opacity:.8;">오류: '+esc(String(window.__mariInitError))+'</p>' : '') +
       '<button class="btn btn-line" id="unavailable-retry" style="margin-top:16px;">다시 시도</button>' +
       '</div></div>';
   }
@@ -3204,8 +3194,8 @@
       html += '</div>';
     }
 
-    // 주차 등록 — 출석 화면 안에서 창으로 띄웁니다.
-    // 크롬이나 다른 앱으로 빠져나가지 않아요.
+    // 주차 등록 — 안내문 바로 아래. 키보드가 올라와도 보이는 자리예요.
+    // 누르면 같은 앱 안에서 주차 등록 사이트로 바로 넘어갑니다.
     html += '<div class="kiosk-foot">';
     html += '<button class="kiosk-park" id="kiosk-park" type="button">';
     html += '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" ' +
@@ -3214,22 +3204,8 @@
       '<path d="M4 17v-3.2l1.8-4.3A2 2 0 0 1 7.6 8h8.8a2 2 0 0 1 1.8 1.5L20 13.8V17"/>' +
       '<path d="M5.5 13.8h13"/></svg>';
     html += '<span>주차 등록</span></button>';
-    html += '<div class="kiosk-park-sub">차를 가져오셨다면 눌러서 등록해주세요.</div>';
+    html += '<div class="kiosk-park-sub">등록을 마치면 기기의 뒤로가기를 눌러 돌아와주세요.</div>';
     html += '</div>';
-
-    if(state.parkOpen){
-      html += '<div class="park-layer" id="park-layer">';
-      html += '<div class="park-bar">';
-      html += '<span class="park-bar-title">주차 등록</span>';
-      html += '<button class="park-close" id="park-close" type="button">닫기 &times;</button>';
-      html += '</div>';
-      // sandbox 로 묶어둬서, 이 안의 사이트가 출석 화면을 밀어내고 떠버릴 수 없어요
-      html += '<iframe class="park-frame" id="park-frame" src="'+PARKING_URL+'" ' +
-        'sandbox="allow-scripts allow-forms allow-same-origin" referrerpolicy="no-referrer"></iframe>';
-      html += '<div class="park-hint">등록을 마치셨으면 위의 <b>닫기</b>를 눌러주세요.' +
-        '<button class="park-alt" id="park-alt" type="button">화면이 비어 있나요?</button></div>';
-      html += '</div>';
-    }
 
     // 잠금 해제 — 눈에 잘 안 띄게 아래 구석에 둡니다
     html += '<button class="kiosk-exit" id="kiosk-exit">관리자</button>';
@@ -5048,7 +5024,6 @@
     state.attendDone = null;
     state.attendUnlock = false;
     state.attendUnlockErr = '';
-    state.parkOpen = false;
     state.menuOpen = false;
     // 태블릿을 새로고침하거나 실수로 닫았다 열어도 출석 화면으로 돌아옵니다
     try{ localStorage.setItem(KIOSK_KEY, '1'); }catch(e){}
@@ -5056,7 +5031,6 @@
   }
   function leaveKiosk(){
     state.kiosk = false;
-    state.parkOpen = false;
     state.attendUnlock = false;
     state.attendQuery = '';
     state.attendDone = null;
@@ -5071,7 +5045,7 @@
   function kioskTouch(){
     if(kioskIdleTimer) clearTimeout(kioskIdleTimer);
     kioskIdleTimer = setTimeout(function(){
-      if(!state.kiosk || state.parkOpen) return;
+      if(!state.kiosk) return;
       if(!state.attendQuery && !state.attendDone && !state.attendUnlock) return;
       state.attendQuery = ''; state.attendDone = null;
       state.attendUnlock = false; state.attendUnlockErr = '';
@@ -5079,22 +5053,8 @@
     }, 60000);
   }
 
-  // 손님이 닫지 않고 그냥 가버릴 수 있어서, 5분 뒤에는 저절로 닫힙니다
-  var parkTimer = null;
-  function closePark(){
-    if(parkTimer){ clearTimeout(parkTimer); parkTimer = null; }
-    if(!state.parkOpen) return;
-    state.parkOpen = false;
-    render();
-  }
-
   function bindKiosk(){
     kioskTouch();
-    if(state.parkOpen){
-      if(!parkTimer) parkTimer = setTimeout(closePark, 5 * 60000);
-    } else if(parkTimer){
-      clearTimeout(parkTimer); parkTimer = null;
-    }
     var q = document.getElementById('kiosk-q');
     if(q){
       // 한글 입력이 끊기지 않게, 다시 그리는 건 입력이 멈춘 뒤에 합니다
@@ -5154,18 +5114,12 @@
       state.attendDone = null; render();
     });
 
-    // 주차 등록 창 열고 닫기
+    // 주차 등록 — 같은 앱 안에서 주소만 옮겨갑니다.
+    // 크롬이나 다른 앱이 따로 뜨지 않고, 기기의 뒤로가기로 출석 화면에 돌아옵니다.
+    // (돌아오면 검색창은 비어 있어요 — 앞사람 이름이 남지 않게)
     var park = document.getElementById('kiosk-park');
     if(park) park.addEventListener('click', function(){
-      state.parkOpen = true; render();
-    });
-    var parkClose = document.getElementById('park-close');
-    if(parkClose) parkClose.addEventListener('click', function(){ closePark(); });
-    // 주차 사이트가 창 안에 뜨는 걸 막아놨을 수도 있어요.
-    // 그럴 때는 같은 앱 안에서 주소만 옮겨갑니다 (크롬이 따로 뜨지 않아요).
-    // 돌아올 때는 기기의 뒤로가기를 누르면 출석 화면으로 복귀합니다.
-    var parkAlt = document.getElementById('park-alt');
-    if(parkAlt) parkAlt.addEventListener('click', function(){
+      state.attendQuery = '';
       try{ window.location.href = PARKING_URL; }catch(e){}
     });
 
