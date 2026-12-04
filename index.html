@@ -115,6 +115,8 @@
     padding-inline: 20px;
     padding-block: 0 calc(56px + env(safe-area-inset-bottom, 0px));
   }
+  /* 출석 전용 화면은 앱 바깥 여백 없이 화면을 꽉 씁니다 */
+  body.kiosk-on{ padding-inline:0; padding-block:0; }
   h1,h2,h3{ font-family:'Noto Serif KR', serif; font-weight:700; margin:0; text-wrap:balance; }
   .wrap{ max-width: 980px; margin: 0 auto; }
   .auth-wrap{ padding-top: calc(20px + env(safe-area-inset-top, 0px)); }
@@ -441,6 +443,7 @@
     flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center;
     text-align:center; gap:4px; padding:12px 0;
   }
+  .done-col{ display:flex; flex-direction:column; align-items:center; width:100%; }
   @media (max-height:760px){ .kiosk-done{ justify-content:flex-start; } }
   .kiosk-check{
     width:82px; height:82px; border-radius:50%; margin-bottom:14px;
@@ -451,6 +454,47 @@
   .kiosk-done-msg{ font-size:1.15rem; color:var(--ink-soft); font-weight:700; margin-top:4px; }
   .kiosk-done-sub{ font-size:.92rem; color:var(--ink-faint); margin-top:10px; }
   .kiosk-done .btn{ margin-top:22px; width:auto; padding-left:34px; padding-right:34px; }
+  /* ---- 태블릿 가로 모드 ----
+     세로로 길게 늘어뜨리면 아래쪽이 잘리니, 좌우 두 칸으로 나눕니다.
+     왼쪽은 안내(로고·제목), 오른쪽은 실제로 손대는 곳(검색칸·주차 버튼). */
+  @media (orientation:landscape) and (min-width:740px){
+    .kiosk{ max-width:1040px; padding-top:calc(18px + env(safe-area-inset-top,0px)); }
+    .kiosk-body{ padding-bottom:0; }
+    .kiosk-inner{
+      display:grid; grid-template-columns:minmax(260px,0.85fr) minmax(340px,1fr);
+      gap:40px; align-items:center;
+    }
+    .kiosk-head{ margin-bottom:0; }
+    .kiosk-logo{ width:124px; }
+    .kiosk-form{ min-width:0; }
+    .kiosk-hint, .kiosk-empty{ margin-top:18px; }
+    .kiosk-list{ max-height:62vh; overflow-y:auto; padding-right:2px; }
+
+    .kiosk-done{
+      display:grid; grid-template-columns:1fr 1fr; gap:40px;
+      align-items:center; justify-items:center; padding:0;
+    }
+    .kiosk-logo.sm{ width:84px; margin-bottom:14px; }
+    .park-box{ margin-top:0; }
+    .kiosk-done .btn{ margin-top:18px; }
+  }
+  /* 가로인데 화면이 낮을 때(작은 태블릿·폰) — 더 납작하게 */
+  @media (orientation:landscape) and (max-height:560px){
+    .kiosk-logo{ width:76px; margin-bottom:8px; }
+    .kiosk-title{ font-size:1.5rem; }
+    .kiosk-sub{ font-size:.9rem; }
+    .kiosk-notice{ margin-top:10px; padding:7px 12px; font-size:.8rem; }
+    .kiosk-check{ width:62px; height:62px; font-size:2rem; line-height:62px; margin-bottom:10px; }
+    .kiosk-done-name{ font-size:1.5rem; }
+    .kiosk-list{ max-height:58vh; }
+  }
+  /* 가로인데 폭이 좁으면(작은 기기) 두 칸으로 나누지 않고 위아래로 둡니다 */
+  @media (orientation:landscape) and (max-width:739px){
+    .kiosk-body{ padding-bottom:0; }
+    .kiosk-logo{ width:72px; margin-bottom:8px; }
+    .kiosk-title{ font-size:1.5rem; }
+    .kiosk-head{ margin-bottom:14px; }
+  }
   .attend-badge{
     margin-left:7px; font-size:.7rem; font-weight:800; vertical-align:2px;
     color:var(--accent); background:var(--accent-soft); padding:2px 8px; border-radius:999px;
@@ -2653,10 +2697,12 @@
     // 출석 전용 화면은 다른 메뉴를 아예 그리지 않습니다.
     // 대기실 태블릿에서 아이가 눌러도 명단이나 일정으로 빠져나갈 수 없어요.
     if(state.kiosk){
+      document.body.classList.add('kiosk-on');
       root.innerHTML = tplKiosk();
       bindKiosk();
       return;
     }
+    document.body.classList.remove('kiosk-on');
     root.innerHTML = tplApp();
     bindApp();
   }
@@ -3221,7 +3267,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-04 h';
+  var APP_VERSION = '2026-12-04 i';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -3265,13 +3311,17 @@
 
     // 방금 체크한 사람에게 보여주는 큰 확인 화면
     if(state.attendDone){
-      html += '<div class="kiosk-done"><img class="kiosk-logo sm" src="'+KIOSK_LOGO+'" alt=""/>';
+      html += '<div class="kiosk-done">';
+      html += '<div class="done-col">';
+      html += '<img class="kiosk-logo sm" src="'+KIOSK_LOGO+'" alt=""/>';
       html += '<div class="kiosk-check">✓</div>';
       html += '<div class="kiosk-done-name">'+esc(state.attendDone.name)+'님</div>';
       html += '<div class="kiosk-done-msg">출석 확인되었습니다</div>';
       html += '<div class="kiosk-done-sub">'+esc(state.attendDone.time)+' · '+esc(state.attendDone.who)+' 선생님</div>';
+      html += '</div>';
 
       // 출석을 마친 분만 주차 등록으로 갑니다
+      html += '<div class="done-col">';
       html += '<div class="park-box">';
       html += '<button class="park-big" id="kiosk-park" type="button">';
       html += '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" ' +
@@ -3286,6 +3336,7 @@
 
       html += '<button class="btn btn-line" id="kiosk-again">완료</button>';
       html += '<div class="kiosk-countdown" id="kiosk-count">잠시 후 처음 화면으로 돌아갑니다</div>';
+      html += '</div>';      // done-col
       html += '</div></div>';
       return html;
     }
@@ -3299,13 +3350,14 @@
     html += '<p class="kiosk-notice">주차 등록은 <b>출석 체크를 하신 뒤</b>에 하실 수 있어요.</p>';
     html += '</div>';
 
+    html += '<div class="kiosk-form">';
     html += '<div class="kiosk-search">';
     html += '<input id="kiosk-q" autocomplete="off" inputmode="text" placeholder="예: 김민수 또는 5432" value="'+esc(state.attendQuery||'')+'"/>';
     html += '<button class="kiosk-clear" id="kiosk-clear" aria-label="지우기"'+
       (state.attendQuery?'':' hidden')+'>&times;</button>';
     html += '</div>';
-
     html += '<div id="kiosk-results">' + kioskResults() + '</div>';
+    html += '</div>';
     html += '</div></div>';
 
     // 잠금 해제 — 눈에 잘 안 띄게 아래 구석에 둡니다
@@ -5880,6 +5932,56 @@
   }
 
   /* ---------------- bind: app shell / drawer ---------------- */
+  /* ---- 출석 화면을 최대한 '빠져나가기 어렵게' ----
+     웹 페이지가 할 수 있는 건 여기까지입니다.
+       · 뒤로가기  — 막을 수 있어요 (아래 history 처리)
+       · 전체화면  — 상단바와 하단 버튼줄(홈·멀티창)을 숨깁니다
+       · 화면 꺼짐 — 깨어 있게 붙잡아 둡니다
+     홈 버튼과 멀티창 버튼 자체를 '못 누르게' 하는 건 웹에서는 불가능해요.
+     그건 안드로이드의 '앱 고정' 기능으로 잠가야 합니다. */
+  var kioskWakeLock = null;
+
+  function kioskFullscreen(){
+    if(!state.kiosk) return;
+    try{
+      if(document.fullscreenElement || document.webkitFullscreenElement) return;
+      var el = document.documentElement;
+      var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen;
+      if(!fn) return;
+      var r = fn.call(el, { navigationUI: 'hide' });
+      if(r && r.catch) r.catch(function(){});
+    }catch(e){}
+  }
+  function kioskExitFullscreen(){
+    try{
+      if(!document.fullscreenElement && !document.webkitFullscreenElement) return;
+      var fn = document.exitFullscreen || document.webkitExitFullscreen;
+      if(fn){ var r = fn.call(document); if(r && r.catch) r.catch(function(){}); }
+    }catch(e){}
+  }
+  function kioskKeepAwake(){
+    if(!state.kiosk || kioskWakeLock) return;
+    try{
+      if(!navigator.wakeLock) return;
+      navigator.wakeLock.request('screen').then(function(lock){
+        kioskWakeLock = lock;
+        lock.addEventListener('release', function(){ kioskWakeLock = null; });
+      }).catch(function(){});
+    }catch(e){}
+  }
+  function kioskReleaseAwake(){
+    try{ if(kioskWakeLock) kioskWakeLock.release(); }catch(e){}
+    kioskWakeLock = null;
+  }
+  // 화면을 껐다 켜거나 다른 앱에 다녀오면 다시 붙잡습니다
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState === 'visible' && state.kiosk) kioskKeepAwake();
+  });
+  // 주차 사이트에 다녀오면 전체화면이 풀려요. 화면을 한 번 건드리면 되돌립니다.
+  document.addEventListener('pointerdown', function(){
+    if(state.kiosk) kioskFullscreen();
+  }, true);
+
   function enterKiosk(){
     state.kiosk = true;
     state.attendQuery = '';
@@ -5890,6 +5992,8 @@
     // 태블릿을 새로고침하거나 실수로 닫았다 열어도 출석 화면으로 돌아옵니다
     try{ localStorage.setItem(KIOSK_KEY, '1'); }catch(e){}
     render();
+    kioskFullscreen();        // 버튼을 누른 직후라 전체화면이 허용됩니다
+    kioskKeepAwake();
   }
   function leaveKiosk(){
     state.kiosk = false;
@@ -5897,6 +6001,8 @@
     state.attendQuery = '';
     state.attendDone = null;
     try{ localStorage.removeItem(KIOSK_KEY); }catch(e){}
+    kioskReleaseAwake();
+    kioskExitFullscreen();
     render();
   }
 
