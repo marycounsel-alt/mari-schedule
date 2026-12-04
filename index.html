@@ -280,6 +280,24 @@
     font-size:.88rem; font-weight:800;
   }
   .sms-go.done{ background:var(--surface-2); color:var(--ink-soft); border:1px solid var(--line); }
+  .sms-tabs{ max-width:560px; margin-bottom:14px; }
+  .sms-datebar select{
+    flex:1; min-width:96px; padding:10px 12px; font-family:inherit; font-size:.95rem;
+    color:var(--ink); background:var(--surface-2);
+    border:1px solid var(--line); border-radius:10px;
+  }
+  .pay-accbox{
+    margin-top:10px; padding:14px; border:1px solid var(--line);
+    border-radius:12px; background:var(--surface-2);
+  }
+  .pay-accrow{
+    display:flex; align-items:center; gap:10px;
+    padding:9px 0; border-top:1px solid var(--line);
+  }
+  .pay-accrow:first-of-type{ border-top:none; padding-top:0; }
+  .pay-accmain{ flex:1; min-width:0; }
+  .pay-acclabel{ font-size:.82rem; font-weight:800; color:var(--ink); }
+  .pay-acctext{ margin-top:3px; font-size:.8rem; color:var(--ink-soft); word-break:break-all; }
   /* ---- 오늘 일정 한 줄 ---- */
   .today-brief{
     display:flex; align-items:center; gap:8px; flex-wrap:wrap;
@@ -1660,6 +1678,14 @@
     smsTemplate: null,        // 편집 중인 문구 (null 이면 저장된 걸 씁니다)
     smsBusy: false,
     smsMsg: '',
+    smsTab: 'book',           // 'book' 예약 문자 | 'pay' 결제 문자
+    payY: null, payM: null,   // 결제 안내 기준 월 (null 이면 이번 달)
+    payKind: 'basic',         // 'basic' 기본 안내 | 'copay' 자기부담금 안내
+    payTemplate: null,        // 편집 중인 기본 안내 문구
+    payCoTemplate: null,      // 편집 중인 자기부담금 문구
+    payAccIdx: 0,             // 고른 계좌
+    payAccOpen: false,        // 계좌 관리 펼침
+    payBusy: false, payMsg: '',
     commentBusy: false, commentError: '',
     boardId: null,            // 열어둔 게시판 (null이면 게시판 목록)
     postId: null,             // 열어둔 글
@@ -3135,7 +3161,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-04 c';
+  var APP_VERSION = '2026-12-04 d';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -4961,6 +4987,8 @@
      대신 보낼 대상과 문구를 만들어주고, 누르면 폰의 문자 앱이 채워진 채로 열립니다.
      선생님은 전송만 누르면 돼요. 요금도, 발신번호 등록도 필요 없습니다. */
   var SMS_DEFAULT = '[{센터}] 안녕하세요. {이름} 내담자 {날짜} {시간} 상담 예약 안내드립니다. 변경이 필요하시면 연락 주세요.';
+  var PAY_DEFAULT = '[{센터}] 안녕하세요. {이름} 내담자 {월} 상담료 결제 안내드립니다. 이번 달 상담은 {횟수}회 예정입니다. 문의사항 있으시면 연락 주세요.';
+  var PAYCO_DEFAULT = '[{센터}] 안녕하세요. {이름} 내담자 {월} 자기부담금 안내드립니다.\n이번 달 상담 {횟수}회 예정입니다.\n입금 계좌: {계좌}\n확인 후 입금 부탁드립니다. 감사합니다.';
 
   function shiftDate(str, n){
     var d = dateFromStr(str) || new Date();
@@ -5013,13 +5041,82 @@
     return 'sms:' + digitsOf(phone) + (isApple ? '&' : '?') + 'body=' + encodeURIComponent(body);
   }
 
+  /* ---- 결제 안내 ---- */
+  function payYM(){
+    var n = new Date();
+    return { y: state.payY == null ? n.getFullYear() : state.payY,
+             m: state.payM == null ? n.getMonth() : state.payM };
+  }
+  function payAccounts(){
+    var a = (orgAdminInfo() || {}).payAccounts;
+    return Array.isArray(a) ? a.filter(function(x){ return x && x.text; }) : [];
+  }
+  function payTplSaved(kind){
+    var o = orgAdminInfo() || {};
+    var t = kind === 'copay' ? o.payCoTemplate : o.payTemplate;
+    if(typeof t === 'string' && t.trim()) return t;
+    return kind === 'copay' ? PAYCO_DEFAULT : PAY_DEFAULT;
+  }
+  function payTplCurrent(kind){
+    var draft = kind === 'copay' ? state.payCoTemplate : state.payTemplate;
+    return (draft === null || draft === undefined) ? payTplSaved(kind) : draft;
+  }
+  // 그 달에 일정이 있는 내담자 — 한 사람당 한 번만, 상담 횟수와 함께
+  function payTargets(y, m){
+    var list = entriesOfMonth(y, m).filter(function(e){ return !isCancelled(e); });
+    var byKey = {}, order = [];
+    list.forEach(function(e){
+      var cl = clientForEntry(e);
+      var key = cl ? ('c:'+cl.id) : ('t:'+nameKey(e.title));
+      if(!key || key === 't:') return;
+      if(!byKey[key]){
+        byKey[key] = {
+          key: key, client: cl,
+          name: (cl && cl.name) || e.title || '내담자',
+          phone: (cl && cl.phone) ? String(cl.phone).trim() : '',
+          count: 0
+        };
+        order.push(key);
+      }
+      byKey[key].count++;
+    });
+    return order.map(function(k){ return byKey[k]; })
+      .sort(function(a,b){ return String(a.name).localeCompare(String(b.name), 'ko'); });
+  }
+  function payBody(t, y, m){
+    var orgName = (orgAdminInfo() || {}).orgName || '상담센터';
+    var accs = payAccounts();
+    var acc = accs.length ? (accs[Math.min(state.payAccIdx, accs.length-1)] || accs[0]) : null;
+    return payTplCurrent(state.payKind)
+      .split('{이름}').join(t.name)
+      .split('{월}').join((m+1) + '월')
+      .split('{횟수}').join(String(t.count))
+      .split('{센터}').join(orgName)
+      .split('{계좌}').join(acc ? acc.text : '(계좌를 등록해주세요)');
+  }
+  // 결제 안내는 사람 단위라 내담자 문서에 "몇 월분을 보냈는지" 적어둡니다
+  function payNoticeAt(t, y, m){
+    var n = (t.client && t.client.payNotice) || null;
+    var key = y + '-' + pad2(m+1);
+    return (n && n[key]) ? n[key] : '';
+  }
+
   function tplSmsPanel(){
+    var html = '<div class="page-head"><h2>문자 보내기</h2></div>';
+    html += '<div class="segmented sms-tabs">';
+    html += '<button class="seg'+(state.smsTab!=='pay'?' active':'')+'" data-smstab="book">예약 문자</button>';
+    html += '<button class="seg'+(state.smsTab==='pay'?' active':'')+'" data-smstab="pay">결제 문자</button>';
+    html += '</div>';
+    return html + (state.smsTab === 'pay' ? tplPayTab() : tplBookTab());
+  }
+
+  function tplBookTab(){
     var d = smsDate();
     var list = smsTargets(d);
     var withPhone = list.filter(function(t){ return !!t.phone; });
     var noPhone = list.filter(function(t){ return !t.phone; });
 
-    var html = '<div class="page-head"><h2>문자 보내기</h2></div>';
+    var html = '';
 
     html += '<div class="card" style="padding:18px;max-width:560px;">';
     html += '<div class="sms-datebar">';
@@ -5077,7 +5174,259 @@
     return html;
   }
 
+  function tplPayTab(){
+    var ym = payYM(), y = ym.y, m = ym.m;
+    var list = payTargets(y, m);
+    var withPhone = list.filter(function(t){ return !!t.phone; });
+    var noPhone = list.filter(function(t){ return !t.phone; });
+    var accs = payAccounts();
+    var copay = state.payKind === 'copay';
+
+    var html = '';
+
+    // 기준 월
+    html += '<div class="card" style="padding:18px;max-width:560px;">';
+    html += '<div class="sms-datebar">';
+    html += '<select id="pay-year">';
+    exportYears().forEach(function(yy){
+      html += '<option value="'+yy+'"'+(yy===y?' selected':'')+'>'+yy+'년</option>';
+    });
+    html += '</select>';
+    html += '<select id="pay-month">';
+    for(var i=0;i<12;i++){
+      html += '<option value="'+i+'"'+(i===m?' selected':'')+'>'+(i+1)+'월</option>';
+    }
+    html += '</select>';
+    html += '<button class="btn btn-line btn-sm" id="pay-thismonth" style="margin-top:0;width:auto;">이번 달</button>';
+    html += '</div>';
+    html += '<div class="hint" style="margin-top:8px;">'+(m+1)+'월 상담 예정 내담자 '+list.length+'명 · 연락처 있는 분 '+withPhone.length+'명</div>';
+    html += '</div>';
+
+    // 문구 종류
+    html += '<div class="card" style="padding:18px;max-width:560px;margin-top:14px;">';
+    html += '<div class="segmented" style="margin-bottom:14px;">';
+    html += '<button class="seg'+(copay?'':' active')+'" data-paykind="basic">기본 안내</button>';
+    html += '<button class="seg'+(copay?' active':'')+'" data-paykind="copay">자기부담금 안내</button>';
+    html += '</div>';
+
+    if(copay){
+      html += '<div class="field"><label for="pay-acc">입금 계좌</label>';
+      if(accs.length){
+        html += '<select id="pay-acc">';
+        accs.forEach(function(a, i){
+          var label = (a.label ? a.label + ' · ' : '') + a.text;
+          html += '<option value="'+i+'"'+(i===Math.min(state.payAccIdx, accs.length-1)?' selected':'')+'>'+esc(label)+'</option>';
+        });
+        html += '</select>';
+      } else {
+        html += '<div class="note-msg" style="margin:0;">등록된 계좌가 없어요. 아래에서 먼저 넣어주세요.</div>';
+      }
+      html += '</div>';
+      html += '<button class="link-btn" id="pay-acc-toggle" style="text-align:left;">'+
+        (state.payAccOpen?'계좌 관리 닫기':'계좌 관리 ('+accs.length+'개)')+'</button>';
+
+      if(state.payAccOpen){
+        html += '<div class="pay-accbox">';
+        if(!accs.length) html += '<div class="hint">아직 등록된 계좌가 없어요.</div>';
+        accs.forEach(function(a, i){
+          html += '<div class="pay-accrow">';
+          html += '<div class="pay-accmain"><div class="pay-acclabel">'+esc(a.label||'(이름 없음)')+'</div>';
+          html += '<div class="pay-acctext">'+esc(a.text)+'</div></div>';
+          html += '<button class="icon-btn" data-accdel="'+i+'" title="삭제">🗑</button>';
+          html += '</div>';
+        });
+        html += '<div class="two-col" style="margin-top:10px;">';
+        html += '<div class="field"><label for="pay-acc-label">구분</label>' +
+          '<input id="pay-acc-label" placeholder="예: 바우처01"/></div>';
+        html += '<div class="field"><label for="pay-acc-text">계좌</label>' +
+          '<input id="pay-acc-text" placeholder="예: 국민 123456-78-901234 마리상담센터"/></div>';
+        html += '</div>';
+        html += '<button class="btn btn-line btn-sm" id="pay-acc-add" style="margin-top:0;width:auto;">계좌 추가</button>';
+        html += '</div>';
+      }
+    }
+
+    var tplId = 'pay-tpl-' + state.payKind;
+    html += '<div class="field" style="margin:14px 0 6px;"><label for="'+tplId+'">문구</label>';
+    html += '<textarea id="'+tplId+'" rows="5">'+esc(payTplCurrent(state.payKind))+'</textarea></div>';
+    html += '<div class="hint">{이름} {월} {횟수} {센터}'+(copay?' {계좌}':'')+' 를 넣으면 사람마다 알맞게 바뀝니다.</div>';
+    html += '<div class="sms-tplbar">';
+    html += '<button class="btn btn-ghost btn-sm" id="pay-tpl-reset" style="margin-top:0;width:auto;">기본 문구로</button>';
+    html += '<button class="btn btn-primary btn-sm" id="pay-tpl-save" style="margin-top:0;width:auto;"'+
+      (state.payBusy?' disabled':'')+'>'+(state.payBusy?'저장 중…':'문구 저장')+'</button>';
+    html += '</div>';
+    if(state.payMsg) html += '<div class="note-msg">'+esc(state.payMsg)+'</div>';
+    html += '</div>';
+
+    if(!list.length){
+      html += '<div class="empty-note">그달에 상담 예정인 내담자가 없어요.</div>';
+      return html;
+    }
+
+    html += '<div class="card" style="padding:18px;max-width:560px;margin-top:14px;">';
+    if(withPhone.length){
+      html += '<div class="sms-tplbar" style="margin-bottom:12px;">';
+      html += '<span class="muted small" style="flex:1;">누르면 폰 문자 앱이 열려요.</span>';
+      html += '<button class="btn btn-line btn-sm" id="pay-copy-all" style="margin-top:0;width:auto;">번호 모두 복사</button>';
+      html += '</div>';
+    }
+    withPhone.forEach(function(t){
+      var sent = payNoticeAt(t, y, m);
+      html += '<div class="sms-row">';
+      html += '<div class="sms-main"><div class="sms-name">'+esc(t.name)+
+        '<span class="reply-badge">'+t.count+'회</span>'+
+        (sent?'<span class="attend-badge">보냄 '+esc(hhmm(sent))+'</span>':'')+'</div>';
+      html += '<div class="sms-sub">'+esc(t.phone)+'</div>';
+      html += '<div class="sms-preview">'+esc(payBody(t, y, m))+'</div>';
+      html += '</div>';
+      html += '<a class="sms-go'+(sent?' done':'')+'" href="'+esc(smsHref(t.phone, payBody(t, y, m)))+
+        '" data-payid="'+esc((t.client&&t.client.id)||'')+'">'+(sent?'다시':'문자')+'</a>';
+      html += '</div>';
+    });
+    if(noPhone.length){
+      html += '<div class="hint" style="margin-top:14px;">연락처가 없어 보낼 수 없는 분: '+
+        esc(noPhone.map(function(t){ return t.name; }).join(', '))+
+        ' — 회원 관리에서 연락처를 넣어주세요.</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function bindPayTab(){
+    var y = document.getElementById('pay-year');
+    if(y) y.addEventListener('change', function(){
+      state.payY = parseInt(y.value, 10); state.payMsg = ''; render();
+    });
+    var m = document.getElementById('pay-month');
+    if(m) m.addEventListener('change', function(){
+      state.payM = parseInt(m.value, 10); state.payMsg = ''; render();
+    });
+    var now = document.getElementById('pay-thismonth');
+    if(now) now.addEventListener('click', function(){
+      state.payY = null; state.payM = null; state.payMsg = ''; render();
+    });
+
+    document.querySelectorAll('[data-paykind]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        state.payKind = btn.getAttribute('data-paykind');
+        state.payMsg = ''; render();
+      });
+    });
+
+    var acc = document.getElementById('pay-acc');
+    if(acc) acc.addEventListener('change', function(){
+      state.payAccIdx = parseInt(acc.value, 10) || 0; render();
+    });
+    var accToggle = document.getElementById('pay-acc-toggle');
+    if(accToggle) accToggle.addEventListener('click', function(){
+      state.payAccOpen = !state.payAccOpen; render();
+    });
+
+    var saveAccounts = function(list, msg, clear){
+      state.payBusy = true; state.payMsg = ''; render();
+      return state.db.collection('accounts').doc(myOrgId()).update({ payAccounts: list })
+        .then(function(){
+          state.payBusy = false; state.payMsg = msg; render();
+          // 입력값 복원은 render 뒤에 일어나서, 한 박자 늦게 비워야 합니다
+          if(clear) setTimeout(function(){
+            ['pay-acc-label','pay-acc-text'].forEach(function(id){
+              var el = document.getElementById(id); if(el) el.value = '';
+            });
+          }, 0);
+        })
+        .catch(function(){ state.payBusy = false; state.payMsg = '계좌를 저장하지 못했어요.'; render(); });
+    };
+    var accAdd = document.getElementById('pay-acc-add');
+    if(accAdd) accAdd.addEventListener('click', function(){
+      var l = document.getElementById('pay-acc-label');
+      var t = document.getElementById('pay-acc-text');
+      var text = t ? t.value.trim() : '';
+      if(!text){ state.payMsg = '계좌를 입력해주세요.'; render(); return; }
+      var next = payAccounts().concat([{ label: l ? l.value.trim() : '', text: text }]);
+      saveAccounts(next, '계좌를 추가했어요.', true);
+    });
+    document.querySelectorAll('[data-accdel]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var i = parseInt(btn.getAttribute('data-accdel'), 10);
+        var next = payAccounts().filter(function(_, k){ return k !== i; });
+        if(state.payAccIdx >= next.length) state.payAccIdx = 0;
+        saveAccounts(next, '계좌를 지웠어요.');
+      });
+    });
+
+    var tpl = document.getElementById('pay-tpl-' + state.payKind);
+    if(tpl) tpl.addEventListener('input', function(){
+      if(state.payKind === 'copay') state.payCoTemplate = tpl.value;
+      else state.payTemplate = tpl.value;
+    });
+    var reset = document.getElementById('pay-tpl-reset');
+    if(reset) reset.addEventListener('click', function(){
+      if(state.payKind === 'copay') state.payCoTemplate = PAYCO_DEFAULT;
+      else state.payTemplate = PAY_DEFAULT;
+      state.payMsg = ''; render();
+    });
+    var save = document.getElementById('pay-tpl-save');
+    if(save) save.addEventListener('click', function(){
+      var el = document.getElementById('pay-tpl-' + state.payKind);
+      var v = el ? el.value.trim() : '';
+      if(!v){ state.payMsg = '문구를 입력해주세요.'; render(); return; }
+      var patch = state.payKind === 'copay' ? { payCoTemplate: v } : { payTemplate: v };
+      state.payBusy = true; state.payMsg = ''; render();
+      state.db.collection('accounts').doc(myOrgId()).update(patch)
+        .then(function(){
+          state.payBusy = false;
+          if(state.payKind === 'copay') state.payCoTemplate = null; else state.payTemplate = null;
+          state.payMsg = '문구를 저장했어요.'; render();
+        })
+        .catch(function(){ state.payBusy = false; state.payMsg = '문구를 저장하지 못했어요.'; render(); });
+    });
+
+    var copyAll = document.getElementById('pay-copy-all');
+    if(copyAll) copyAll.addEventListener('click', function(){
+      var ym = payYM();
+      var nums = payTargets(ym.y, ym.m).filter(function(t){ return !!t.phone; })
+        .map(function(t){ return t.phone; }).join(', ');
+      copyText(nums);
+    });
+
+    // 보냄 표시 — 사람 단위라 내담자 문서에 "몇 월분" 으로 적어둡니다
+    document.querySelectorAll('[data-payid]').forEach(function(a){
+      a.addEventListener('click', function(){
+        var id = a.getAttribute('data-payid');
+        if(!id) return;
+        var ym = payYM();
+        var cl = clientById(id) || {};
+        var next = Object.assign({}, cl.payNotice || {});
+        next[ym.y + '-' + pad2(ym.m+1)] = new Date().toISOString();
+        state.db.collection('clients').doc(id).update({ payNotice: next }).catch(function(){});
+      });
+    });
+  }
+
+  // 번호 목록 복사 (예약·결제 탭이 같이 씁니다)
+  function copyText(nums){
+    if(!nums){ showToast('복사할 번호가 없어요.'); return; }
+    var done = function(){ showToast('번호 '+nums.split(',').length+'개를 복사했어요.'); };
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(nums).then(done).catch(function(){ showToast('복사하지 못했어요.'); });
+      return;
+    }
+    var ta = document.createElement('textarea');
+    ta.value = nums; document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); done(); }catch(e){ showToast('복사하지 못했어요.'); }
+    document.body.removeChild(ta);
+  }
+
   function bindSmsPanel(){
+    document.querySelectorAll('[data-smstab]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        state.smsTab = btn.getAttribute('data-smstab');
+        state.smsMsg = ''; state.payMsg = '';
+        render();
+      });
+    });
+    if(state.smsTab === 'pay'){ bindPayTab(); return; }
+
     var dateEl = document.getElementById('sms-date');
     if(dateEl) dateEl.addEventListener('change', function(){
       state.smsDate = dateEl.value; state.smsMsg = ''; render();
@@ -5119,18 +5468,8 @@
 
     var copyAll = document.getElementById('sms-copy-all');
     if(copyAll) copyAll.addEventListener('click', function(){
-      var nums = smsTargets(smsDate()).filter(function(t){ return !!t.phone; })
-        .map(function(t){ return t.phone; }).join(', ');
-      if(!nums){ showToast('복사할 번호가 없어요.'); return; }
-      var done = function(){ showToast('번호 '+nums.split(',').length+'개를 복사했어요.'); };
-      if(navigator.clipboard && navigator.clipboard.writeText){
-        navigator.clipboard.writeText(nums).then(done).catch(function(){ showToast('복사하지 못했어요.'); });
-      } else {
-        var ta = document.createElement('textarea');
-        ta.value = nums; document.body.appendChild(ta); ta.select();
-        try{ document.execCommand('copy'); done(); }catch(e){ showToast('복사하지 못했어요.'); }
-        document.body.removeChild(ta);
-      }
+      copyText(smsTargets(smsDate()).filter(function(t){ return !!t.phone; })
+        .map(function(t){ return t.phone; }).join(', '));
     });
 
     // 문자 앱을 열면서 "보냄" 으로 적어둡니다 (같은 사람에게 두 번 보내지 않게)
