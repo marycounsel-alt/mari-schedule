@@ -344,16 +344,21 @@
     --danger:#B2524A; --danger-soft:#F3E1DE;
     color:var(--ink); background:var(--bg);
     min-height:100vh; min-height:100dvh; display:flex; flex-direction:column;
-    padding: calc(24px + env(safe-area-inset-top,0px)) 20px calc(18px + env(safe-area-inset-bottom,0px));
+    padding: calc(28px + env(safe-area-inset-top,0px)) 20px calc(18px + env(safe-area-inset-bottom,0px));
     max-width:620px; margin:0 auto;
   }
+  /* 내용이 적을 땐 화면 가운데보다 살짝 위에, 목록이 길어지면 위에서부터.
+     (auto 여백은 자리가 모자라면 저절로 0이 되어 윗부분이 잘리지 않습니다) */
+  .kiosk-body{ flex:1; display:flex; flex-direction:column; padding-bottom:12vh; }
+  .kiosk-inner{ width:100%; margin-top:auto; margin-bottom:auto; }
+  @media (max-height:620px){ .kiosk-body{ padding-bottom:0; } }
   .kiosk-head{ text-align:center; margin-bottom:22px; }
   .kiosk-logo{
-    display:block; width:132px; height:auto; margin:0 auto 10px;
+    display:block; width:146px; height:auto; margin:0 auto 12px;
     border-radius:14px;
   }
   .kiosk-logo.sm{ width:96px; margin-bottom:22px; }
-  @media (max-height:700px){ .kiosk-logo{ width:96px; } }
+  @media (max-height:700px){ .kiosk-logo{ width:104px; } }
   .kiosk-org{ font-size:.85rem; font-weight:700; color:var(--accent); letter-spacing:.02em; }
   .kiosk-title{ margin:6px 0 0; font-size:1.9rem; letter-spacing:-.02em; color:var(--ink); }
   .kiosk-sub{ margin:8px 0 0; font-size:.98rem; color:var(--ink-soft); }
@@ -394,6 +399,7 @@
     background:var(--surface); border:2px solid var(--line-strong); border-radius:14px;
   }
   .kiosk-search input:focus{ outline:none; border-color:var(--accent); }
+  .kiosk-clear[hidden]{ display:none; }
   .kiosk-clear{
     position:absolute; right:10px; top:50%; transform:translateY(-50%);
     width:34px; height:34px; border:none; border-radius:50%;
@@ -2477,6 +2483,21 @@
   // otherwise wipe out anything the person is mid-typing (a validation error,
   // a checkbox toggle, an async "saving..." state). Snapshot every form field
   // (and focus/cursor position) before rebuilding, then restore it after.
+  // 한글을 조합하는 중(ㅇ→ㅏ→ㄴ)에 화면을 다시 그리면 글자가 깨집니다.
+  // 조합이 끝날 때까지 미뤘다가 한 번에 그려요.
+  var imeComposing = false, imePending = false;
+  document.addEventListener('compositionstart', function(){ imeComposing = true; });
+  document.addEventListener('compositionend', function(){
+    imeComposing = false;
+    if(imePending){ imePending = false; render(); }
+  });
+  // 조합 중에 입력칸이 사라지면 compositionend 가 안 올 수 있어요. 그때도 풀어줍니다.
+  document.addEventListener('focusout', function(){
+    if(!imeComposing) return;
+    imeComposing = false;
+    if(imePending){ imePending = false; render(); }
+  }, true);
+
   function captureFormState(){
     var out = {};
     var active = document.activeElement;
@@ -2605,6 +2626,8 @@
   });
 
   function render(){
+    // 한글 조합 중이면 끝난 뒤에 그립니다 (실시간 동기화가 끼어들어도 글자가 안 깨지게)
+    if(imeComposing){ imePending = true; return; }
     var snap = captureFormState();
     renderInner();
     applyFormState(snap);
@@ -3198,7 +3221,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-04 g';
+  var APP_VERSION = '2026-12-04 h';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -3267,6 +3290,7 @@
       return html;
     }
 
+    html += '<div class="kiosk-body"><div class="kiosk-inner">';
     html += '<div class="kiosk-head">';
     html += '<img class="kiosk-logo" src="'+KIOSK_LOGO+'" alt="'+esc(orgName)+'"/>';
     html += '<div class="kiosk-org">'+esc(orgName)+'</div>';
@@ -3277,9 +3301,24 @@
 
     html += '<div class="kiosk-search">';
     html += '<input id="kiosk-q" autocomplete="off" inputmode="text" placeholder="예: 김민수 또는 5432" value="'+esc(state.attendQuery||'')+'"/>';
-    if(state.attendQuery) html += '<button class="kiosk-clear" id="kiosk-clear" aria-label="지우기">&times;</button>';
+    html += '<button class="kiosk-clear" id="kiosk-clear" aria-label="지우기"'+
+      (state.attendQuery?'':' hidden')+'>&times;</button>';
     html += '</div>';
 
+    html += '<div id="kiosk-results">' + kioskResults() + '</div>';
+    html += '</div></div>';
+
+    // 잠금 해제 — 눈에 잘 안 띄게 아래 구석에 둡니다
+    html += '<button class="kiosk-exit" id="kiosk-exit">관리자</button>';
+    html += kioskUnlockModal();
+    html += '</div>';
+    return html;
+  }
+
+  // 글자를 칠 때마다 화면 전체를 다시 그리면 한글이 "ㅇㅏㄴ" 처럼 끊어집니다.
+  // 그래서 입력칸은 그대로 두고 이 결과 부분만 갈아끼웁니다.
+  function kioskResults(){
+    var html = '';
     var q = String(state.attendQuery||'').trim();
     var hits = attendSearch(q);
 
@@ -3312,10 +3351,11 @@
       });
       html += '</div>';
     }
+    return html;
+  }
 
-    // 잠금 해제 — 눈에 잘 안 띄게 아래 구석에 둡니다
-    html += '<button class="kiosk-exit" id="kiosk-exit">관리자</button>';
-
+  function kioskUnlockModal(){
+    var html = '';
     if(state.attendUnlock){
       html += '<div class="overlay" id="kiosk-unlock-overlay"><div class="modal" style="max-width:360px;">';
       html += '<div class="modal-head"><h3>출석 화면 끝내기</h3><button class="modal-close" id="kiosk-unlock-close">&times;</button></div>';
@@ -3325,7 +3365,6 @@
       html += '<div class="modal-actions"><button class="btn btn-primary" id="kiosk-unlock-go">확인</button></div>';
       html += '</div></div>';
     }
-    html += '</div>';
     return html;
   }
 
@@ -5906,24 +5945,41 @@
   function bindKiosk(){
     kioskTouch();
     var q = document.getElementById('kiosk-q');
+    var clear = document.getElementById('kiosk-clear');
     if(q){
-      // 한글 입력이 끊기지 않게, 다시 그리는 건 입력이 멈춘 뒤에 합니다
-      var typing = null;
+      // 한글은 "ㅇ + ㅏ + ㄴ" 이 합쳐져 "안" 이 됩니다. 글자를 칠 때마다
+      // 화면 전체를 다시 그리면 그 조합이 끊겨서 자모가 그대로 남아요.
+      // 그래서 입력칸은 손대지 않고 아래 결과 목록만 갈아끼웁니다.
       q.addEventListener('input', function(){
         state.attendQuery = q.value;
         kioskTouch();
-        if(typing) clearTimeout(typing);
-        typing = setTimeout(function(){ render(); }, 220);
+        if(clear) clear.hidden = !q.value;
+        paintKioskResults();
       });
       if(!state.attendDone && document.activeElement !== q){
         try{ q.focus(); }catch(e){}
       }
     }
-    var clear = document.getElementById('kiosk-clear');
     if(clear) clear.addEventListener('click', function(){
-      state.attendQuery = ''; render();
+      state.attendQuery = '';
+      if(q){ q.value = ''; try{ q.focus(); }catch(e){} }
+      clear.hidden = true;
+      paintKioskResults();
     });
 
+    bindKioskCards();
+    bindKioskRest();
+  }
+
+  // 결과 목록만 다시 그리고, 그 안의 출석 버튼만 다시 연결합니다
+  function paintKioskResults(){
+    var box = document.getElementById('kiosk-results');
+    if(!box) return;
+    box.innerHTML = kioskResults();
+    bindKioskCards();
+  }
+
+  function bindKioskCards(){
     document.querySelectorAll('[data-attend]').forEach(function(btn){
       btn.addEventListener('click', function(){
         var id = btn.getAttribute('data-attend');
@@ -5956,6 +6012,9 @@
       });
     });
 
+  }
+
+  function bindKioskRest(){
     var again = document.getElementById('kiosk-again');
     if(again) again.addEventListener('click', function(){
       stopDoneCountdown();
