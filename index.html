@@ -298,6 +298,14 @@
   .pay-accmain{ flex:1; min-width:0; }
   .pay-acclabel{ font-size:.82rem; font-weight:800; color:var(--ink); }
   .pay-acctext{ margin-top:3px; font-size:.8rem; color:var(--ink-soft); word-break:break-all; }
+  .sms-group{
+    margin:16px 0 4px; padding:7px 12px; border-radius:8px;
+    background:var(--accent-soft); color:var(--accent);
+    font-size:.82rem; font-weight:800;
+  }
+  .sms-group:first-child{ margin-top:0; }
+  .sms-group span{ font-weight:700; opacity:.75; margin-left:4px; }
+  .sms-group + .sms-row{ border-top:none; padding-top:10px; }
   /* ---- 오늘 일정 한 줄 ---- */
   .today-brief{
     display:flex; align-items:center; gap:8px; flex-wrap:wrap;
@@ -1657,7 +1665,9 @@
     clientEdit: null,         // 편집/추가 중인 내담자 (null이면 닫힘)
     clientView: null,         // 읽기 전용 상세 팝업으로 열어둔 내담자 id
     clientSearch: '',
-    clientFilter: null,       // 회원 관리에서 보고 있는 담당 구성원 (null이면 전체)
+    clientFilter: null,
+    clientTypeFilter: '',     // 회원 관리에서 상담타입으로 추리기
+    // clientFilter: 회원 관리에서 보고 있는 담당 구성원 (null이면 전체)
     clientBusy: false, clientError: '',
     boards: [],               // [{id, orgId, name, writeRestricted, createdAt}]
     posts: [],                // [{id, orgId, boardId, title, body, authorId, authorName, createdAt}]
@@ -1686,6 +1696,8 @@
     payAccIdx: 0,             // 고른 계좌
     payAccOpen: false,        // 계좌 관리 펼침
     payBusy: false, payMsg: '',
+    smsSearch: '', paySearch: '',       // 문자 보내기 이름·연락처 검색
+    smsType: '', payType: '',           // 상담타입으로 추리기 ('' 이면 전체)
     commentBusy: false, commentError: '',
     boardId: null,            // 열어둔 게시판 (null이면 게시판 목록)
     postId: null,             // 열어둔 글
@@ -3161,7 +3173,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-04 d';
+  var APP_VERSION = '2026-12-04 e';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -3843,6 +3855,18 @@
     return m ? m.name : '';
   }
 
+  // 내담자 목록에 실제로 쓰인 상담타입 (가나다순, 미지정은 맨 뒤)
+  function typeListOf(list){
+    var set = {}, none = false;
+    list.forEach(function(c){
+      var t = typeOf(c);
+      if(t) set[t] = true; else none = true;
+    });
+    var out = Object.keys(set).sort(function(a,b){ return a.localeCompare(b, 'ko'); });
+    if(none && out.length) out.push(NO_TYPE);
+    return out;
+  }
+
   function tplClientsPanel(){
     // Every card is rendered and the search box hides non-matches in place —
     // re-rendering on each keystroke would tear down the focused input and
@@ -3917,11 +3941,27 @@
     }
     html += '</div>';
 
+    // 상담타입으로도 추려봅니다 (상담타입은 권한자에게만 보이니 이 줄도 권한자 화면에만 나와요)
+    var typeNames = typeListOf(list);
+    if(typeNames.length){
+      html += '<div class="chiprow">';
+      html += '<button class="chip'+(state.clientTypeFilter?'':' active')+'" data-clienttype="">타입 전체</button>';
+      typeNames.forEach(function(t){
+        var n = list.filter(function(c){ return (typeOf(c) || NO_TYPE) === t; }).length;
+        var on = state.clientTypeFilter === t;
+        html += '<button class="chip'+(on?' active':'')+'" data-clienttype="'+esc(t)+'">'+esc(t)+' '+n+'</button>';
+      });
+      html += '</div>';
+    }
+
     var shown = list;
     if(state.clientFilter === NO_COUNSELOR){
       shown = unassigned;
     } else if(state.clientFilter){
       shown = list.filter(function(c){ return isCounselorOf(c, state.clientFilter); });
+    }
+    if(state.clientTypeFilter){
+      shown = shown.filter(function(c){ return (typeOf(c) || NO_TYPE) === state.clientTypeFilter; });
     }
 
     html += '<div class="client-grid">';
@@ -5101,6 +5141,67 @@
     return (n && n[key]) ? n[key] : '';
   }
 
+  /* 두 탭이 같이 쓰는 부분 — 이름·연락처 검색, 상담타입 칩, 타입별 묶음 */
+  function smsMatch(t, q){
+    q = String(q||'').trim().toLowerCase();
+    if(!q) return true;
+    if(String(t.name||'').toLowerCase().indexOf(q) !== -1) return true;
+    var num = digitsOf(q);
+    if(num.length >= 2 && digitsOf(t.phone).indexOf(num) !== -1) return true;
+    return false;
+  }
+  function typeOfTarget(t){ return typeOf(t.client) || NO_TYPE; }
+  function tplSmsFilterBar(items, idPrefix, search, type){
+    var types = {};
+    var hasNone = false;
+    items.forEach(function(t){
+      var ty = typeOf(t.client);
+      if(ty) types[ty] = true; else hasNone = true;
+    });
+    var names = Object.keys(types).sort(function(a,b){ return a.localeCompare(b, 'ko'); });
+    if(hasNone && names.length) names.push(NO_TYPE);
+
+    var html = '<div class="clients-bar" style="margin-bottom:10px;">';
+    html += '<input id="'+idPrefix+'-search" placeholder="이름 · 연락처 검색" value="'+esc(search||'')+'"/>';
+    html += '</div>';
+    if(names.length){
+      html += '<div class="chiprow" style="margin-bottom:6px;">';
+      html += '<button class="chip'+(type?'':' active')+'" data-'+idPrefix+'type="">전체 '+items.length+'</button>';
+      names.forEach(function(ty){
+        var n = items.filter(function(t){ return typeOfTarget(t) === ty; }).length;
+        var on = type === ty;
+        html += '<button class="chip'+(on?' active':'')+'" data-'+idPrefix+'type="'+esc(ty)+'">'+esc(ty)+' '+n+'</button>';
+      });
+      html += '</div>';
+    }
+    return html;
+  }
+  // 타입별로 묶어서 그립니다. 특정 타입만 고르면 그 묶음만 나와요.
+  function tplSmsGroups(items, type, rowFn){
+    var picked = type ? items.filter(function(t){ return typeOfTarget(t) === type; }) : items;
+    if(!picked.length) return '<div class="empty-note" style="margin:10px 0 0;">해당하는 분이 없어요.</div>';
+
+    var order = [], byType = {};
+    picked.forEach(function(t){
+      var ty = typeOfTarget(t);
+      if(!byType[ty]){ byType[ty] = []; order.push(ty); }
+      byType[ty].push(t);
+    });
+    order.sort(function(a,b){
+      if(a === NO_TYPE) return 1;
+      if(b === NO_TYPE) return -1;
+      return a.localeCompare(b, 'ko');
+    });
+
+    var html = '';
+    var single = order.length === 1;
+    order.forEach(function(ty){
+      if(!single) html += '<div class="sms-group">'+esc(ty)+' <span>'+byType[ty].length+'명</span></div>';
+      byType[ty].forEach(function(t){ html += rowFn(t); });
+    });
+    return html;
+  }
+
   function tplSmsPanel(){
     var html = '<div class="page-head"><h2>문자 보내기</h2></div>';
     html += '<div class="segmented sms-tabs">';
@@ -5146,24 +5247,27 @@
 
     html += '<div class="card" style="padding:18px;max-width:560px;margin-top:14px;">';
     if(withPhone.length){
-      html += '<div class="sms-tplbar" style="margin-bottom:12px;">';
+      html += tplSmsFilterBar(withPhone, 'sms', state.smsSearch, state.smsType);
+      html += '<div class="sms-tplbar" style="margin:0 0 12px;">';
       html += '<span class="muted small" style="flex:1;">이름을 누르면 폰 문자 앱이 열려요.</span>';
       html += '<button class="btn btn-line btn-sm" id="sms-copy-all" style="margin-top:0;width:auto;">번호 모두 복사</button>';
       html += '</div>';
     }
-    withPhone.forEach(function(t){
+    var shown = withPhone.filter(function(t){ return smsMatch(t, state.smsSearch); });
+    html += tplSmsGroups(shown, state.smsType, function(t){
       var sent = t.entry.smsSentAt;
-      html += '<div class="sms-row">';
-      html += '<div class="sms-main"><div class="sms-name">'+esc(t.name)+
+      var out = '<div class="sms-row">';
+      out += '<div class="sms-main"><div class="sms-name">'+esc(t.name)+
         (kindOf(t.entry)?'<span class="kind-badge'+(kindOf(t.entry)==='interp'?' interp':'')+'">'+kindLabel(t.entry)+'</span>':'')+
         (sent?'<span class="attend-badge">보냄 '+esc(hhmm(sent))+'</span>':'')+'</div>';
-      html += '<div class="sms-sub">'+esc(String(t.entry.start||'').slice(0,5))+
+      out += '<div class="sms-sub">'+esc(String(t.entry.start||'').slice(0,5))+
         (t.who?' · '+esc(t.who):'')+' · '+esc(t.phone)+'</div>';
-      html += '<div class="sms-preview">'+esc(smsBody(t, d))+'</div>';
-      html += '</div>';
-      html += '<a class="sms-go'+(sent?' done':'')+'" href="'+esc(smsHref(t.phone, smsBody(t, d)))+'" data-smsid="'+esc(t.entry.id)+'">'+
+      out += '<div class="sms-preview">'+esc(smsBody(t, d))+'</div>';
+      out += '</div>';
+      out += '<a class="sms-go'+(sent?' done':'')+'" href="'+esc(smsHref(t.phone, smsBody(t, d)))+'" data-smsid="'+esc(t.entry.id)+'">'+
         (sent?'다시':'문자')+'</a>';
-      html += '</div>';
+      out += '</div>';
+      return out;
     });
     if(noPhone.length){
       html += '<div class="hint" style="margin-top:14px;">연락처가 없어 보낼 수 없는 분: '+
@@ -5265,23 +5369,26 @@
 
     html += '<div class="card" style="padding:18px;max-width:560px;margin-top:14px;">';
     if(withPhone.length){
-      html += '<div class="sms-tplbar" style="margin-bottom:12px;">';
+      html += tplSmsFilterBar(withPhone, 'pay', state.paySearch, state.payType);
+      html += '<div class="sms-tplbar" style="margin:0 0 12px;">';
       html += '<span class="muted small" style="flex:1;">누르면 폰 문자 앱이 열려요.</span>';
       html += '<button class="btn btn-line btn-sm" id="pay-copy-all" style="margin-top:0;width:auto;">번호 모두 복사</button>';
       html += '</div>';
     }
-    withPhone.forEach(function(t){
+    var shownPay = withPhone.filter(function(t){ return smsMatch(t, state.paySearch); });
+    html += tplSmsGroups(shownPay, state.payType, function(t){
       var sent = payNoticeAt(t, y, m);
-      html += '<div class="sms-row">';
-      html += '<div class="sms-main"><div class="sms-name">'+esc(t.name)+
+      var out = '<div class="sms-row">';
+      out += '<div class="sms-main"><div class="sms-name">'+esc(t.name)+
         '<span class="reply-badge">'+t.count+'회</span>'+
         (sent?'<span class="attend-badge">보냄 '+esc(hhmm(sent))+'</span>':'')+'</div>';
-      html += '<div class="sms-sub">'+esc(t.phone)+'</div>';
-      html += '<div class="sms-preview">'+esc(payBody(t, y, m))+'</div>';
-      html += '</div>';
-      html += '<a class="sms-go'+(sent?' done':'')+'" href="'+esc(smsHref(t.phone, payBody(t, y, m)))+
+      out += '<div class="sms-sub">'+esc(t.phone)+'</div>';
+      out += '<div class="sms-preview">'+esc(payBody(t, y, m))+'</div>';
+      out += '</div>';
+      out += '<a class="sms-go'+(sent?' done':'')+'" href="'+esc(smsHref(t.phone, payBody(t, y, m)))+
         '" data-payid="'+esc((t.client&&t.client.id)||'')+'">'+(sent?'다시':'문자')+'</a>';
-      html += '</div>';
+      out += '</div>';
+      return out;
     });
     if(noPhone.length){
       html += '<div class="hint" style="margin-top:14px;">연락처가 없어 보낼 수 없는 분: '+
@@ -5292,7 +5399,30 @@
     return html;
   }
 
+  // 검색·타입 칩은 두 탭이 같은 방식으로 씁니다.
+  // 한 글자마다 다시 그리면 한글 입력이 끊겨서, 입력이 멈춘 뒤에 그립니다.
+  function bindSmsSearch(prefix){
+    var key = prefix === 'pay' ? 'paySearch' : 'smsSearch';
+    var typeKey = prefix === 'pay' ? 'payType' : 'smsType';
+    var el = document.getElementById(prefix + '-search');
+    if(el){
+      var timer = null;
+      el.addEventListener('input', function(){
+        state[key] = el.value;
+        if(timer) clearTimeout(timer);
+        timer = setTimeout(function(){ render(); }, 250);
+      });
+    }
+    document.querySelectorAll('[data-' + prefix + 'type]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        state[typeKey] = btn.getAttribute('data-' + prefix + 'type') || '';
+        render();
+      });
+    });
+  }
+
   function bindPayTab(){
+    bindSmsSearch('pay');
     var y = document.getElementById('pay-year');
     if(y) y.addEventListener('change', function(){
       state.payY = parseInt(y.value, 10); state.payMsg = ''; render();
@@ -5384,9 +5514,10 @@
     var copyAll = document.getElementById('pay-copy-all');
     if(copyAll) copyAll.addEventListener('click', function(){
       var ym = payYM();
-      var nums = payTargets(ym.y, ym.m).filter(function(t){ return !!t.phone; })
-        .map(function(t){ return t.phone; }).join(', ');
-      copyText(nums);
+      copyText(payTargets(ym.y, ym.m)
+        .filter(function(t){ return !!t.phone && smsMatch(t, state.paySearch); })
+        .filter(function(t){ return !state.payType || typeOfTarget(t) === state.payType; })
+        .map(function(t){ return t.phone; }).join(', '));
     });
 
     // 보냄 표시 — 사람 단위라 내담자 문서에 "몇 월분" 으로 적어둡니다
@@ -5427,6 +5558,7 @@
     });
     if(state.smsTab === 'pay'){ bindPayTab(); return; }
 
+    bindSmsSearch('sms');
     var dateEl = document.getElementById('sms-date');
     if(dateEl) dateEl.addEventListener('change', function(){
       state.smsDate = dateEl.value; state.smsMsg = ''; render();
@@ -5468,7 +5600,10 @@
 
     var copyAll = document.getElementById('sms-copy-all');
     if(copyAll) copyAll.addEventListener('click', function(){
-      copyText(smsTargets(smsDate()).filter(function(t){ return !!t.phone; })
+      // 지금 화면에 보이는 사람들만 복사합니다
+      copyText(smsTargets(smsDate())
+        .filter(function(t){ return !!t.phone && smsMatch(t, state.smsSearch); })
+        .filter(function(t){ return !state.smsType || typeOfTarget(t) === state.smsType; })
         .map(function(t){ return t.phone; }).join(', '));
     });
 
@@ -6386,6 +6521,13 @@
       btn.addEventListener('click', function(){
         var v = btn.getAttribute('data-clientfilter');
         state.clientFilter = v || null;
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-clienttype]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        state.clientTypeFilter = btn.getAttribute('data-clienttype') || '';
         render();
       });
     });
