@@ -345,13 +345,15 @@
     --line:#E6DBD5; --line-strong:#D6C7C0;
     --danger:#B2524A; --danger-soft:#F3E1DE;
     color:var(--ink); background:var(--bg);
-    min-height:100vh; min-height:100dvh; display:flex; flex-direction:column;
+    /* --kiosk-vh 는 키보드를 뺀 '실제로 보이는 높이' 입니다 (아래 JS 가 넣어줘요) */
+    min-height:100vh; min-height:100dvh; min-height:var(--kiosk-vh, 100dvh);
+    display:flex; flex-direction:column;
     padding: calc(28px + env(safe-area-inset-top,0px)) 20px calc(18px + env(safe-area-inset-bottom,0px));
     max-width:620px; margin:0 auto;
   }
   /* 내용이 적을 땐 화면 가운데보다 살짝 위에, 목록이 길어지면 위에서부터.
      (auto 여백은 자리가 모자라면 저절로 0이 되어 윗부분이 잘리지 않습니다) */
-  .kiosk-body{ flex:1; display:flex; flex-direction:column; padding-bottom:12vh; }
+  .kiosk-body{ flex:1; min-height:0; display:flex; flex-direction:column; padding-bottom:12vh; }
   .kiosk-inner{ width:100%; margin-top:auto; margin-bottom:auto; }
   @media (max-height:620px){ .kiosk-body{ padding-bottom:0; } }
   .kiosk-head{ text-align:center; margin-bottom:22px; }
@@ -403,6 +405,21 @@
   .kiosk-search input:focus{ outline:none; border-color:var(--accent); }
   /* 안내글은 길어서 조금 작게 — 좁은 화면에서도 끝까지 보이게 */
   .kiosk-search input::placeholder{ font-size:1.02rem; color:var(--ink-faint); }
+  /* ---- 키보드가 올라왔을 때 ----
+     전체화면에서는 키보드가 화면을 '덮기만' 해서 아래쪽 명단이 가려집니다.
+     그래서 보이는 높이에 맞춰 줄이고, 위 안내는 접고, 명단만 스크롤되게 합니다. */
+  .kiosk.kb-up{ height:var(--kiosk-vh); min-height:0; padding-top:12px; padding-bottom:6px; }
+  .kiosk.kb-up .kiosk-body{ padding-bottom:0; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .kiosk.kb-up .kiosk-inner{ margin-top:0; margin-bottom:0; }
+  .kiosk.kb-up .kiosk-head{ margin-bottom:12px; }
+  .kiosk.kb-up .kiosk-logo{ width:58px; margin-bottom:6px; }
+  .kiosk.kb-up .kiosk-title{ font-size:1.3rem; }
+  .kiosk.kb-up .kiosk-sub,
+  .kiosk.kb-up .kiosk-notice,
+  .kiosk.kb-up .kiosk-exit{ display:none; }
+  .kiosk.kb-up .kiosk-hint,
+  .kiosk.kb-up .kiosk-empty{ margin-top:16px; }
+  .kiosk.kb-up .kiosk-list{ margin-top:12px; max-height:none; }
   .kiosk-clear[hidden]{ display:none; }
   .kiosk-clear{
     position:absolute; right:10px; top:50%; transform:translateY(-50%);
@@ -3269,7 +3286,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-05 a';
+  var APP_VERSION = '2026-12-05 b';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -5961,6 +5978,30 @@
       if(fn){ var r = fn.call(document); if(r && r.catch) r.catch(function(){}); }
     }catch(e){}
   }
+  /* 키보드가 올라오면 '보이는 높이' 가 줄어듭니다.
+     전체화면에서는 화면 크기가 그대로라 그냥 두면 명단이 키보드 밑에 깔려요.
+     visualViewport 로 실제 보이는 높이를 재서 화면에 알려줍니다. */
+  function kioskViewportSync(){
+    var el = document.querySelector('.kiosk');
+    if(!state.kiosk || !el){
+      document.documentElement.style.removeProperty('--kiosk-vh');
+      return;
+    }
+    var vv = window.visualViewport;
+    var full = window.innerHeight || document.documentElement.clientHeight || 0;
+    var h = Math.round(vv ? vv.height : full);
+    if(!h) return;
+    document.documentElement.style.setProperty('--kiosk-vh', h + 'px');
+    // 120px 넘게 줄었으면 키보드가 올라온 것으로 봅니다
+    el.classList.toggle('kb-up', full - h > 120);
+  }
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize', kioskViewportSync);
+    window.visualViewport.addEventListener('scroll', kioskViewportSync);
+  }
+  window.addEventListener('resize', kioskViewportSync);
+  window.addEventListener('orientationchange', function(){ setTimeout(kioskViewportSync, 250); });
+
   function kioskKeepAwake(){
     if(!state.kiosk || kioskWakeLock) return;
     try{
@@ -6005,6 +6046,7 @@
     try{ localStorage.removeItem(KIOSK_KEY); }catch(e){}
     kioskReleaseAwake();
     kioskExitFullscreen();
+    document.documentElement.style.removeProperty('--kiosk-vh');
     render();
   }
 
@@ -6064,6 +6106,11 @@
         if(clear) clear.hidden = !q.value;
         paintKioskResults();
       });
+      q.addEventListener('focus', function(){
+        setTimeout(kioskViewportSync, 300);
+        setTimeout(kioskViewportSync, 700);
+      });
+      q.addEventListener('blur', function(){ setTimeout(kioskViewportSync, 300); });
       if(!state.attendDone && document.activeElement !== q){
         try{ q.focus(); }catch(e){}
       }
@@ -6077,6 +6124,7 @@
 
     bindKioskCards();
     bindKioskRest();
+    kioskViewportSync();
   }
 
   // 결과 목록만 다시 그리고, 그 안의 출석 버튼만 다시 연결합니다
