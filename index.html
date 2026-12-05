@@ -3286,7 +3286,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-05 b';
+  var APP_VERSION = '2026-12-05 c';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -6044,6 +6044,8 @@
     state.attendQuery = '';
     state.attendDone = null;
     try{ localStorage.removeItem(KIOSK_KEY); }catch(e){}
+    parkCloseWin();
+    stopParkWatch();
     kioskReleaseAwake();
     kioskExitFullscreen();
     document.documentElement.style.removeProperty('--kiosk-vh');
@@ -6053,6 +6055,7 @@
   var kioskDoneTimer = null;
   var kioskCountTimer = null;
   var DONE_WAIT = 30;              // 완료 화면에 머무는 시간(초)
+  var PARK_WAIT = 120;             // 주차 등록 창을 열어두는 시간(초)
 
   function stopDoneCountdown(){
     if(kioskDoneTimer){ clearTimeout(kioskDoneTimer); kioskDoneTimer = null; }
@@ -6127,6 +6130,58 @@
     kioskViewportSync();
   }
 
+  /* ---- 주차 등록 ----
+     주차 사이트(나이스파크)는 남의 사이트라 그 안에서는 저희 타이머가 못 돕니다.
+     그래서 주차 창을 '따로' 띄우고, 출석 앱은 뒤에 살아 있게 합니다.
+     그러면 2분 뒤에 출석 앱이 주차 창을 닫고 첫 화면으로 돌아올 수 있어요.
+     손님이 X 로 먼저 닫으면 그때 바로 첫 화면이 됩니다.
+     기기가 새 창을 막으면 예전처럼 같은 창에서 이동합니다. */
+  var parkWin = null, parkTimer = null, parkPoll = null;
+  var parkWait = PARK_WAIT;
+  window.__setParkWait = function(sec){ parkWait = sec; };   // 점검용
+
+  function stopParkWatch(){
+    if(parkTimer){ clearTimeout(parkTimer); parkTimer = null; }
+    if(parkPoll){ clearInterval(parkPoll); parkPoll = null; }
+    parkWin = null;
+  }
+  function parkCloseWin(){
+    try{ if(parkWin && !parkWin.closed) parkWin.close(); }catch(e){}
+  }
+  function parkBackToStart(){
+    stopParkWatch();
+    state.attendDone = null;
+    state.attendQuery = '';
+    if(state.kiosk) render();
+  }
+  function openParking(){
+    stopDoneCountdown();
+    stopParkWatch();
+    state.attendQuery = '';
+
+    var w = null;
+    try{ w = window.open(PARKING_URL, '_blank'); }catch(e){}
+    if(!w){
+      // 새 창이 막혔을 때 — 같은 창에서 이동 (돌아올 땐 X 나 뒤로가기)
+      try{ window.location.href = PARKING_URL; }catch(e){}
+      return;
+    }
+    parkWin = w;
+    try{ w.focus(); }catch(e){}
+
+    parkTimer = setTimeout(function(){
+      parkCloseWin();
+      parkBackToStart();
+    }, parkWait * 1000);
+
+    // 손님이 먼저 닫으면 기다리지 않고 바로 첫 화면으로
+    parkPoll = setInterval(function(){
+      var gone = true;
+      try{ gone = !parkWin || parkWin.closed; }catch(e){}
+      if(gone) parkBackToStart();
+    }, 1000);
+  }
+
   // 결과 목록만 다시 그리고, 그 안의 출석 버튼만 다시 연결합니다
   function paintKioskResults(){
     var box = document.getElementById('kiosk-results');
@@ -6179,16 +6234,8 @@
     // 완료 화면을 다시 그렸을 때(주차 창을 닫고 돌아왔을 때 등) 카운트다운을 이어갑니다
     if(state.attendDone && !kioskDoneTimer) startDoneCountdown();
 
-    // 주차 등록 — 같은 앱 안에서 주소만 옮겨갑니다.
-    // 크롬이나 다른 앱이 따로 뜨지 않고, 기기의 뒤로가기로 출석 화면에 돌아옵니다.
-    // (돌아오면 검색창은 비어 있어요 — 앞사람 이름이 남지 않게)
     var park = document.getElementById('kiosk-park');
-    if(park) park.addEventListener('click', function(){
-      // 주차 사이트로 가 있는 동안 화면이 되돌아가면 안 되니 타이머를 멈춥니다
-      stopDoneCountdown();
-      state.attendQuery = '';
-      try{ window.location.href = PARKING_URL; }catch(e){}
-    });
+    if(park) park.addEventListener('click', openParking);
 
     var exit = document.getElementById('kiosk-exit');
     if(exit) exit.addEventListener('click', function(){
