@@ -254,6 +254,7 @@
   .drawer-item.danger{ color:var(--danger); }
   .drawer-sep{ height:1px; background:var(--line); margin:8px 4px; }
   .drawer-note{ padding:11px 14px; font-size:.86rem; color:var(--ink-faint); font-weight:600; }
+  .drawer-note.sm{ padding:0 14px 10px; font-size:.76rem; font-weight:500; opacity:.85; }
   .drawer-ver{ padding:14px 14px 4px; font-size:.72rem; color:var(--ink-faint); opacity:.75; }
   /* ---- 문자 보내기 ---- */
   .sms-datebar{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -2105,6 +2106,7 @@
       return q.onSnapshot(function(qs){
         state.entriesError = '';
         state.entries = rows(qs, 'date');
+        checkAttendNotices();      // 내 내담자가 방금 출석했는지 봅니다
         render();
       }, function(err){
         var code = (err && err.code) || 'unavailable';
@@ -3105,9 +3107,11 @@
     // 기기 알림 — 서버 없이 브라우저가 띄워줍니다. 지원하지 않는 기기에는 안 보여요.
     var ns = notifyState();
     if(ns === 'default'){
-      html += '<button class="drawer-item" id="notify-on">🔔 새 글 알림 켜기</button>';
+      html += '<button class="drawer-item" id="notify-on">🔔 알림 켜기</button>';
+      html += '<div class="drawer-note sm">새 글 · 상담 10분 전 · 내 내담자 출석</div>';
     } else if(ns === 'granted'){
       html += '<div class="drawer-note">🔔 알림 켜짐</div>';
+      html += '<div class="drawer-note sm">새 글 · 상담 10분 전 · 내 내담자 출석</div>';
       html += '<button class="drawer-item" id="notify-test">알림이 오는지 시험해보기</button>';
     } else if(ns === 'denied'){
       html += '<div class="drawer-note">🔕 알림이 차단돼 있어요</div>';
@@ -3287,7 +3291,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-05 d';
+  var APP_VERSION = '2026-12-05 e';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -4641,7 +4645,7 @@
     if(!notifySupported()) return;
     try{
       Notification.requestPermission().then(function(res){
-        if(res === 'granted') showToast('알림을 켰어요. 앱이 열려 있을 때 새 글을 알려드릴게요.');
+        if(res === 'granted') showToast('알림을 켰어요. 앱이 열려 있을 때 알려드릴게요.');
         else if(res === 'denied') showToast('알림이 차단됐어요. 브라우저 주소창 옆 자물쇠에서 다시 켤 수 있어요.');
         render();
       }).catch(function(){});
@@ -4732,12 +4736,85 @@
                String(e.start).slice(0,5) + ' ' + (e.title || '상담'), 'remind-' + e.id, true);
     });
   }
+  /* ---------------- 출석 알림 ----------------
+     대기실 태블릿에서 아이가 출석을 누르면, 그 일정을 맡은 선생님께 알려줍니다.
+     서버 없이 하는 방식이라 선생님 앱이 열려 있을 때만 울려요.
+     앱을 닫아두셨다면 다음에 여실 때 오늘 출석 현황으로 보시면 됩니다.
+     한 번 알린 사람은 다시 알리지 않게 기기에 적어둡니다. */
+  var ATT_KEY = 'mari-attnoti-v1';
+
+  function attNotiSet(){
+    try{
+      var raw = localStorage.getItem(ATT_KEY);
+      var obj = raw ? JSON.parse(raw) : null;
+      var me = (state.account||{}).id || '';
+      // 날짜가 바뀌거나 다른 분이 로그인하면 처음부터 다시 봅니다
+      if(!obj || obj.day !== todayStr() || obj.who !== me){
+        return { day: todayStr(), who: me, ids: {}, seeded: false };
+      }
+      return obj;
+    }catch(e){ return { day: todayStr(), who: (state.account||{}).id || '', ids: {}, seeded: false }; }
+  }
+  function attNotiSave(obj){
+    try{ localStorage.setItem(ATT_KEY, JSON.stringify(obj)); }catch(e){}
+  }
+  // 내가 맡은 오늘 일정 중 출석이 찍힌 것들
+  function myAttendedToday(){
+    var me = (state.account||{}).id;
+    var t = todayStr();
+    if(!me) return [];
+    return state.entries.filter(function(e){
+      return e.date === t && e.counselorId === me && isAttended(e) && !isCancelled(e);
+    });
+  }
+  function checkAttendNotices(){
+    if(!state.account) return;
+    if(state.kiosk) return;                 // 대기실 태블릿에서는 울리지 않게
+    var obj = attNotiSet();
+    var list = myAttendedToday();
+
+    // 앱을 처음 열었을 때 — 그때까지 이미 출석한 분들은 조용히 넘깁니다.
+    // (오후에 앱을 열었다고 아침 것까지 우르르 울리면 안 되니까요)
+    if(!obj.seeded){
+      list.forEach(function(e){ obj.ids[e.id] = true; });
+      obj.seeded = true;
+      attNotiSave(obj);
+      return;
+    }
+
+    var fresh = list.filter(function(e){ return !obj.ids[e.id]; });
+    if(!fresh.length) return;
+    fresh.forEach(function(e){ obj.ids[e.id] = true; });
+    attNotiSave(obj);
+
+    if(fresh.length === 1){
+      var e = fresh[0];
+      var cl = clientForEntry(e);
+      var name = (cl && cl.name) || e.title || '내담자';
+      announce(name + ' 님 도착',
+        String(e.start||'').slice(0,5) + ' ' + (kindLabel(e) || '상담') +
+        ' · ' + hhmm(attendedAtOf(e)) + ' 출석',
+        'attend-' + e.id, true);
+    } else {
+      announce(fresh.length + '명 도착',
+        fresh.map(function(e){
+          var c = clientForEntry(e);
+          return (c && c.name) || e.title || '내담자';
+        }).join(', '),
+        'attend-many', true);
+    }
+  }
+
   function startReminders(){
     if(remindTimer) return;
     // 30초마다 봅니다. 화면이 꺼지면 브라우저가 1분에 한 번 정도로 늦추는데,
     // 10분 전 알림에는 전혀 지장이 없어요.
-    remindTimer = setInterval(checkReminders, 30000);
+    remindTimer = setInterval(function(){
+      checkReminders();
+      checkAttendNotices();
+    }, 30000);
     checkReminders();
+    checkAttendNotices();
   }
 
   function openPostById(id){
