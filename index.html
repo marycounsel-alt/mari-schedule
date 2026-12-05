@@ -438,6 +438,24 @@
     border:1px solid var(--line); border-radius:14px;
   }
   .kiosk-card.done{ background:var(--surface-2); }
+  .kiosk-card.plain{ background:var(--surface-2); border-style:dashed; }
+  .kiosk-when.soft{ color:var(--ink-faint); font-weight:600; }
+  /* 다음 예약 — 오늘 카드 바로 아래에 붙여서 같은 사람 것임을 보여줍니다 */
+  .kiosk-next{
+    margin:-4px 0 2px; padding:12px 18px 13px;
+    background:var(--accent-soft); border-radius:0 0 14px 14px;
+  }
+  .kiosk-next-head{
+    font-size:.78rem; font-weight:800; letter-spacing:.02em;
+    color:var(--accent); margin-bottom:7px;
+  }
+  .kiosk-next-row{
+    display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;
+    padding:4px 0; font-size:.98rem; color:var(--ink);
+  }
+  .kiosk-next-date{ font-weight:700; }
+  .kiosk-next-time{ font-weight:800; color:var(--accent); }
+  .kiosk-next-who{ font-size:.88rem; color:var(--ink-soft); font-weight:600; }
   .kiosk-card-main{ flex:1; min-width:0; }
   .kiosk-name{ font-size:1.2rem; font-weight:800; }
   .kiosk-kind{
@@ -1204,6 +1222,15 @@
       return q;
     }
 
+    // 푸시 알림(FCM). 지원하지 않는 기기에서 앱이 멈추지 않도록
+    // 쓸 때가 되면 그때 불러옵니다.
+    let msgMod = null;
+    const loadMsg = () => {
+      if (msgMod) return Promise.resolve(msgMod);
+      return import("https://www.gstatic.com/firebasejs/12.19.0/firebase-messaging.js")
+        .then((m) => { msgMod = m; return m; });
+    };
+
     // 구성원을 관리자가 직접 추가할 때 쓰는 두 번째 인증 창구.
     // 기본 창구로 계정을 만들면 로그인이 새 계정으로 바뀌어 버려요.
     let secondary = null;
@@ -1227,6 +1254,26 @@
         sendReset: (email) => sendPasswordResetEmail(auth, email),
         updatePassword: (pw) => updatePassword(auth.currentUser, pw),
         deleteCurrentUser: () => (auth.currentUser ? deleteUser(auth.currentUser) : Promise.resolve())
+      },
+      push: {
+        // 이 기기가 푸시를 받을 수 있는지
+        supported: () => loadMsg().then((m) => m.isSupported()).catch(() => false),
+        // 이 기기의 주소(토큰)를 받아옵니다. 못 받으면 빈 문자열.
+        token: (vapidKey, swReg) => loadMsg()
+          .then((m) => m.isSupported().then((ok) => {
+            if (!ok) return '';
+            return m.getToken(m.getMessaging(app), {
+              vapidKey: vapidKey,
+              serviceWorkerRegistration: swReg || undefined
+            });
+          }))
+          .catch(() => ''),
+        // 앱을 보고 있을 때 들어오는 푸시
+        onMessage: (fn) => loadMsg()
+          .then((m) => m.isSupported().then((ok) => {
+            if (ok) m.onMessage(m.getMessaging(app), fn);
+          }))
+          .catch(() => {})
       }
     };
     window.dispatchEvent(new Event('mari-backend-ready'));
@@ -1914,6 +1961,7 @@
     try{ localStorage.removeItem(KIOSK_KEY); }catch(e){}
   }
   function clearOrgSubs(){
+    unregisterPush();
     orgUnsubs.forEach(function(u){ try{ u(); }catch(e){} });
     orgUnsubs = [];
     state.orgIdSubscribed = null;
@@ -2003,6 +2051,7 @@
       }
       state.account = acct;
       ensureOrgSubs(acct);
+      registerPush();
       // 권한(manageSchedule)이 바뀌면 바로 반영되도록 따로 확인합니다
       ensureTypeSub(acct);
       if(acct.role === 'admin' && acct.orgEmailKey !== orgKeyOf(acct.email)) ensureOrgKey(acct);
@@ -3291,7 +3340,9 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-05 e';
+  var APP_VERSION = '2026-12-05 g';
+  // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
+  var FCM_VAPID_KEY = '';
   var KIOSK_KEY = 'mari-kiosk-v1';
   var PARKING_URL = 'https://webdc.nicepark.co.kr';
   // 출석 화면 머리에 들어가는 센터 로고 (배경색까지 함께 구운 작은 그림이에요)
@@ -3317,23 +3368,64 @@
 
   // 오늘 예약된 일정 중에서 이름 또는 전화 뒷자리로 찾습니다.
   // 두 글자(숫자는 두 자리) 미만이면 아무것도 보여주지 않아요 — 훑어보기 방지.
+  function attendMatch(e, q){
+    var num = digitsOf(q);
+    var low = String(q).toLowerCase();
+    var cl = clientForEntry(e);
+    var name = (cl && cl.name) || e.title || '';
+    if(name.toLowerCase().indexOf(low) !== -1) return true;
+    if(num.length >= 2){
+      var ph = digitsOf(cl && cl.phone);
+      if(ph && ph.slice(-4).indexOf(num) !== -1) return true;
+    }
+    return false;
+  }
   function attendSearch(q){
     q = String(q||'').trim();
     if(q.length < 2) return [];
     var t = todayStr();
-    var num = digitsOf(q);
-    var low = q.toLowerCase();
     return state.entries.filter(function(e){
-      if(e.date !== t) return false;
-      var cl = clientForEntry(e);
-      var name = (cl && cl.name) || e.title || '';
-      if(name.toLowerCase().indexOf(low) !== -1) return true;
-      if(num.length >= 2){
-        var ph = digitsOf(cl && cl.phone);
-        if(ph && ph.slice(-4).indexOf(num) !== -1) return true;
-      }
-      return false;
+      return e.date === t && attendMatch(e, q);
     }).sort(function(a,b){ return String(a.start||'').localeCompare(String(b.start||'')); });
+  }
+  /* 이름을 치면 오늘 예약뿐 아니라 '다음 예약'도 보여줍니다.
+     오늘 예약이 없는 분도 다가오는 예약을 확인할 수 있어요.
+     사람별로 묶어서, 한 사람당 다음 예약 2개까지만 보여줍니다. */
+  function attendPeople(q){
+    q = String(q||'').trim();
+    if(q.length < 2) return [];
+    var t = todayStr();
+    var byKey = {}, order = [];
+
+    state.entries.forEach(function(e){
+      if(e.date < t) return;                 // 지난 일정은 보여주지 않습니다
+      if(!attendMatch(e, q)) return;
+      var cl = clientForEntry(e);
+      var key = (cl && cl.id) || ('t:' + (e.title || ''));
+      if(!byKey[key]){
+        byKey[key] = { name: (cl && cl.name) || e.title || '내담자', today: [], next: [] };
+        order.push(key);
+      }
+      if(e.date === t) byKey[key].today.push(e);
+      else if(!isCancelled(e)) byKey[key].next.push(e);
+    });
+
+    var sortTime = function(a, b){
+      return (a.date + ' ' + String(a.start||'')).localeCompare(b.date + ' ' + String(b.start||''));
+    };
+    return order.map(function(k){
+      var p = byKey[k];
+      p.today.sort(function(a,b){ return String(a.start||'').localeCompare(String(b.start||'')); });
+      p.next.sort(sortTime);
+      p.next = p.next.slice(0, 2);           // 다음 예약 2개까지
+      return p;
+    });
+  }
+  // "2026-12-08" -> "12월 8일 (월)"
+  function kioskDate(str){
+    var d = dateFromStr(str);
+    if(!d) return str;
+    return (d.getMonth()+1) + '월 ' + d.getDate() + '일 (' + DOW[d.getDay()] + ')';
   }
 
   function tplKiosk(){
@@ -3404,24 +3496,32 @@
   function kioskResults(){
     var html = '';
     var q = String(state.attendQuery||'').trim();
-    var hits = attendSearch(q);
+    var people = attendPeople(q);
 
     if(q.length < 2){
       html += '<div class="kiosk-hint">두 글자 이상 입력하면 오늘 예약이 보여요.</div>';
-    } else if(!hits.length){
-      html += '<div class="kiosk-empty">오늘 예약을 찾지 못했어요.<br/>이름을 다시 확인해주시거나 선생님께 말씀해주세요.</div>';
-    } else {
-      html += '<div class="kiosk-list">';
-      hits.forEach(function(e){
-        var cl = clientForEntry(e);
-        var name = (cl && cl.name) || e.title || '내담자';
-        var who = e.counselorName || (memberById(e.counselorId)||{}).name || '';
+      return html;
+    }
+    if(!people.length){
+      html += '<div class="kiosk-empty">예약을 찾지 못했어요.<br/>이름을 다시 확인해주시거나 선생님께 말씀해주세요.</div>';
+      return html;
+    }
+
+    var whoOf = function(e){
+      return e.counselorName || (memberById(e.counselorId)||{}).name || '';
+    };
+
+    html += '<div class="kiosk-list">';
+    people.forEach(function(p){
+      // 오늘 예약 — 출석을 누르는 곳
+      p.today.forEach(function(e){
+        var who = whoOf(e);
         var done = isAttended(e);
         html += '<div class="kiosk-card'+(done?' done':'')+'">';
         html += '<div class="kiosk-card-main">';
-        html += '<div class="kiosk-name">'+esc(name)+
+        html += '<div class="kiosk-name">'+esc(p.name)+
           (kindOf(e) ? '<span class="kiosk-kind">'+kindLabel(e)+'</span>' : '')+'</div>';
-        html += '<div class="kiosk-when">'+esc(String(e.start||'').slice(0,5))+
+        html += '<div class="kiosk-when">오늘 '+esc(String(e.start||'').slice(0,5))+
           (who ? ' · '+esc(who)+' 선생님' : '')+'</div>';
         html += '</div>';
         if(isCancelled(e)){
@@ -3433,8 +3533,33 @@
         }
         html += '</div>';
       });
-      html += '</div>';
-    }
+
+      // 오늘 예약이 없는 분 — 이름만 띄우고 아래에 다음 예약을 붙입니다
+      if(!p.today.length){
+        html += '<div class="kiosk-card plain">';
+        html += '<div class="kiosk-card-main">';
+        html += '<div class="kiosk-name">'+esc(p.name)+'</div>';
+        html += '<div class="kiosk-when soft">오늘은 예약이 없어요</div>';
+        html += '</div></div>';
+      }
+
+      // 다음 예약 2개
+      if(p.next.length){
+        html += '<div class="kiosk-next">';
+        html += '<div class="kiosk-next-head">다음 예약</div>';
+        p.next.forEach(function(e){
+          var who = whoOf(e);
+          html += '<div class="kiosk-next-row">';
+          html += '<span class="kiosk-next-date">'+esc(kioskDate(e.date))+'</span>';
+          html += '<span class="kiosk-next-time">'+esc(String(e.start||'').slice(0,5))+'</span>';
+          html += '<span class="kiosk-next-who">'+(who ? esc(who)+' 선생님' : '')+
+            (kindOf(e) ? ' · '+esc(kindLabel(e)) : '')+'</span>';
+          html += '</div>';
+        });
+        html += '</div>';
+      }
+    });
+    html += '</div>';
     return html;
   }
 
@@ -4645,7 +4770,11 @@
     if(!notifySupported()) return;
     try{
       Notification.requestPermission().then(function(res){
-        if(res === 'granted') showToast('알림을 켰어요. 앱이 열려 있을 때 알려드릴게요.');
+        if(res === 'granted'){
+          registerPush();
+          showToast(FCM_VAPID_KEY ? '알림을 켰어요. 앱을 닫아두셔도 알려드릴게요.'
+                                  : '알림을 켰어요. 앱이 열려 있을 때 알려드릴게요.');
+        }
         else if(res === 'denied') showToast('알림이 차단됐어요. 브라우저 주소창 옆 자물쇠에서 다시 켤 수 있어요.');
         render();
       }).catch(function(){});
@@ -4684,6 +4813,16 @@
     } else {
       fireNotify(title, body, postId, strong);
     }
+  }
+  // 출석은 서버에서 진짜 푸시가 가므로, 앱이 떠 있을 때만 화면 안내를 합니다.
+  // (안 그러면 알림이 두 번 떠요)
+  function announceAttend(title, body, tag){
+    if(typeof document !== 'undefined' && document.visibilityState === 'visible'){
+      showToast(title + ' — ' + body);
+      return;
+    }
+    if(pushActive) return;        // 푸시가 대신 울려줍니다
+    fireNotify(title, body, tag, true);
   }
   /* ---------------- 상담 알림 ----------------
      앱이 떠 있는 동안 시계를 보다가, 내 상담 REMIND_MIN 분 전에 알려줍니다.
@@ -4743,6 +4882,63 @@
      한 번 알린 사람은 다시 알리지 않게 기기에 적어둡니다. */
   var ATT_KEY = 'mari-attnoti-v1';
 
+  /* ---------------- 진짜 폰 푸시 ----------------
+     위 방식은 앱이 열려 있을 때만 울립니다. 여기는 앱을 닫아도 오는 진짜 푸시예요.
+     이 기기의 '주소'(토큰)를 파이어베이스에 적어두면, 출석이 찍힐 때
+     서버 쪽에서 그 주소로 쏴줍니다.
+     FCM_VAPID_KEY 를 채워 넣어야 작동합니다 (파이어베이스 콘솔 →
+     프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서). 비워두면 예전처럼만 돌아가요. */
+  var PUSH_KEY = 'mari-pushtoken-v1';
+  var pushActive = false;          // 푸시가 살아 있으면 앱 안 알림은 화면 안내만
+
+  function pushReady(){
+    return !!(FCM_VAPID_KEY && state.account && window.__mariBackend &&
+              window.__mariBackend.push && notifyState() === 'granted');
+  }
+  function pushSaved(){
+    try{ return JSON.parse(localStorage.getItem(PUSH_KEY) || 'null'); }catch(e){ return null; }
+  }
+  function pushRemember(rec){
+    try{ localStorage.setItem(PUSH_KEY, JSON.stringify(rec)); }catch(e){}
+  }
+  function pushSwReg(){
+    if(!navigator.serviceWorker || !navigator.serviceWorker.ready) return Promise.resolve(null);
+    return navigator.serviceWorker.ready.catch(function(){ return null; });
+  }
+  function registerPush(){
+    if(!pushReady()) return;
+    pushSwReg().then(function(reg){
+      return window.__mariBackend.push.token(FCM_VAPID_KEY, reg);
+    }).then(function(token){
+      if(!token) return;
+      pushActive = true;
+      var me = state.account || {};
+      var prev = pushSaved();
+      // 같은 사람·같은 토큰이면 하루에 한 번만 다시 적습니다 (사용량 아끼기)
+      if(prev && prev.token === token && prev.who === me.id && prev.day === todayStr()) return;
+      if(prev && prev.token && prev.token !== token){
+        state.db.collection('pushtokens').doc(prev.token).delete().catch(function(){});
+      }
+      pushRemember({ token: token, who: me.id, day: todayStr() });
+      state.db.collection('pushtokens').doc(token).set({
+        orgId: myOrgId(),
+        accountId: me.id || '',
+        name: me.name || '',
+        updatedAt: new Date().toISOString()
+      }).catch(function(){ pushActive = false; });
+      // 앱을 보고 있을 때 들어온 푸시는 알림을 겹치지 않게 그냥 무시합니다
+      // (아래 출석 감시가 이미 화면 안내를 띄워요)
+      window.__mariBackend.push.onMessage(function(){});
+    }).catch(function(){});
+  }
+  function unregisterPush(){
+    var prev = pushSaved();
+    pushActive = false;
+    if(!prev || !prev.token) return;
+    try{ localStorage.removeItem(PUSH_KEY); }catch(e){}
+    if(state.db) state.db.collection('pushtokens').doc(prev.token).delete().catch(function(){});
+  }
+
   function attNotiSet(){
     try{
       var raw = localStorage.getItem(ATT_KEY);
@@ -4791,17 +4987,17 @@
       var e = fresh[0];
       var cl = clientForEntry(e);
       var name = (cl && cl.name) || e.title || '내담자';
-      announce(name + ' 님 도착',
+      announceAttend(name + ' 님 도착',
         String(e.start||'').slice(0,5) + ' ' + (kindLabel(e) || '상담') +
         ' · ' + hhmm(attendedAtOf(e)) + ' 출석',
-        'attend-' + e.id, true);
+        'attend-' + e.id);
     } else {
-      announce(fresh.length + '명 도착',
+      announceAttend(fresh.length + '명 도착',
         fresh.map(function(e){
           var c = clientForEntry(e);
           return (c && c.name) || e.title || '내담자';
         }).join(', '),
-        'attend-many', true);
+        'attend-many');
     }
   }
 
