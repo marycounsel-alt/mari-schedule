@@ -3340,7 +3340,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-05 i';
+  var APP_VERSION = '2026-12-08 b';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -3440,7 +3440,7 @@
       html += '<img class="kiosk-logo sm" src="'+KIOSK_LOGO+'" alt=""/>';
       html += '<div class="kiosk-check">✓</div>';
       html += '<div class="kiosk-done-name">'+esc(state.attendDone.name)+'님</div>';
-      html += '<div class="kiosk-done-msg">출석 확인되었습니다</div>';
+      html += '<div class="kiosk-done-msg">방문 확인되었습니다</div>';
       html += '<div class="kiosk-done-sub">'+esc(state.attendDone.time)+' · '+esc(state.attendDone.who)+' 선생님</div>';
       html += '</div>';
 
@@ -3454,7 +3454,7 @@
         '<path d="M4 17v-3.2l1.8-4.3A2 2 0 0 1 7.6 8h8.8a2 2 0 0 1 1.8 1.5L20 13.8V17"/>' +
         '<path d="M5.5 13.8h13"/></svg>';
       html += '<span>주차 등록하기</span></button>';
-      html += '<p class="park-note">차를 가져오셨다면 위 버튼을 눌러 등록해주세요.<br/>' +
+      html += '<p class="park-note">차량을 가져오셨다면 위 버튼을 눌러 등록해주세요.<br/>' +
         '주차 등록은 <b>최대 2시간까지만</b> 해주시기를 부탁드립니다.</p>';
       html += '</div>';
 
@@ -3469,9 +3469,9 @@
     html += '<div class="kiosk-head">';
     html += '<img class="kiosk-logo" src="'+KIOSK_LOGO+'" alt="'+esc(orgName)+'"/>';
     html += '<div class="kiosk-org">'+esc(orgName)+'</div>';
-    html += '<h1 class="kiosk-title">출석 체크</h1>';
+    html += '<h1 class="kiosk-title">방문 확인</h1>';
     html += '<p class="kiosk-sub">이름 또는 전화번호 뒷자리를 입력해주세요.</p>';
-    html += '<p class="kiosk-notice">주차 등록은 <b>출석 체크를 하신 뒤</b>에 하실 수 있어요.</p>';
+    html += '<p class="kiosk-notice">주차 등록은 <b>방문 확인을 하신 뒤</b>에 하실 수 있어요.</p>';
     html += '</div>';
 
     html += '<div class="kiosk-form">';
@@ -3527,9 +3527,9 @@
         if(isCancelled(e)){
           html += '<div class="kiosk-state off">오늘 취소</div>';
         } else if(done){
-          html += '<div class="kiosk-state ok">출석 완료 '+esc(hhmm(attendedAtOf(e)))+'</div>';
+          html += '<div class="kiosk-state ok">확인 완료 '+esc(hhmm(attendedAtOf(e)))+'</div>';
         } else {
-          html += '<button class="kiosk-btn" data-attend="'+esc(e.id)+'"'+(state.attendBusy?' disabled':'')+'>출석</button>';
+          html += '<button class="kiosk-btn" data-attend="'+esc(e.id)+'"'+(state.attendBusy?' disabled':'')+'>방문 확인</button>';
         }
         html += '</div>';
       });
@@ -3567,7 +3567,7 @@
     var html = '';
     if(state.attendUnlock){
       html += '<div class="overlay" id="kiosk-unlock-overlay"><div class="modal" style="max-width:360px;">';
-      html += '<div class="modal-head"><h3>출석 화면 끝내기</h3><button class="modal-close" id="kiosk-unlock-close">&times;</button></div>';
+      html += '<div class="modal-head"><h3>방문 확인 화면 끝내기</h3><button class="modal-close" id="kiosk-unlock-close">&times;</button></div>';
       html += '<p class="muted" style="margin-top:0;">'+esc(state.account.email||'')+' 계정의 비밀번호를 입력해주세요.</p>';
       html += '<div class="field"><label for="kiosk-pw">비밀번호</label><input id="kiosk-pw" type="password" autocomplete="current-password" placeholder="비밀번호"/></div>';
       if(state.attendUnlockErr) html += '<div class="err-msg">'+esc(state.attendUnlockErr)+'</div>';
@@ -6514,7 +6514,7 @@
           .catch(function(){
             state.attendBusy = false;
             btn.disabled = false;
-            showToast('출석 저장에 실패했어요. 선생님께 말씀해주세요.');
+            showToast('방문 확인을 저장하지 못했어요. 선생님께 말씀해주세요.');
           });
       });
     });
