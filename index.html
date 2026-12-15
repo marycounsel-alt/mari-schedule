@@ -3355,7 +3355,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-15 d';
+  var APP_VERSION = '2026-12-15 e';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -6364,7 +6364,14 @@
   }
   // 화면을 껐다 켜거나 다른 앱에 다녀오면 다시 붙잡습니다
   document.addEventListener('visibilitychange', function(){
-    if(document.visibilityState === 'visible' && state.kiosk) kioskKeepAwake();
+    if(document.visibilityState !== 'visible') return;
+    if(state.kiosk) kioskKeepAwake();
+    // 주차 창을 띄워둔 상태에서 이 화면이 다시 보인다는 건
+    // 손님이 X 를 눌러 돌아왔다는 뜻입니다. 바로 첫 화면으로.
+    if(state.kiosk && parkWatching()){
+      parkCloseWin();
+      parkBackToStart();
+    }
   });
   // 주차 사이트에 다녀오면 전체화면이 풀려요. 화면을 한 번 건드리면 되돌립니다.
   document.addEventListener('pointerdown', function(){
@@ -6542,15 +6549,16 @@
      그러면 2분 뒤에 출석 앱이 주차 창을 닫고 첫 화면으로 돌아올 수 있어요.
      손님이 X 로 먼저 닫으면 그때 바로 첫 화면이 됩니다.
      기기가 새 창을 막으면 예전처럼 같은 창에서 이동합니다. */
-  var parkWin = null, parkTimer = null, parkPoll = null;
+  var parkWin = null, parkTimer = null, parkPoll = null, parkOpenedAt = 0;
   var parkWait = PARK_WAIT;
   window.__setParkWait = function(sec){ parkWait = sec; };   // 점검용
 
   function stopParkWatch(){
     if(parkTimer){ clearTimeout(parkTimer); parkTimer = null; }
     if(parkPoll){ clearInterval(parkPoll); parkPoll = null; }
-    parkWin = null;
+    parkWin = null; parkOpenedAt = 0;
   }
+  function parkWatching(){ return !!(parkTimer || parkPoll); }
   function parkCloseWin(){
     try{ if(parkWin && !parkWin.closed) parkWin.close(); }catch(e){}
   }
@@ -6573,6 +6581,7 @@
       return;
     }
     parkWin = w;
+    parkOpenedAt = Date.now();
     try{ w.focus(); }catch(e){}
 
     parkTimer = setTimeout(function(){
@@ -6580,11 +6589,19 @@
       parkBackToStart();
     }, parkWait * 1000);
 
-    // 손님이 먼저 닫으면 기다리지 않고 바로 첫 화면으로
+    // 손님이 먼저 닫으면 기다리지 않고 바로 첫 화면으로.
+    //
+    // 주의: 앱 안에서 뜨는 브라우저(초록 띠 + X)는 "닫혔나?" 물어보면
+    // 열자마자 '닫힘'이라고 답해버립니다. 그 말을 믿으면 2분 타이머를
+    // 스스로 꺼버려서 영영 안 돌아와요. 그래서 처음 5초는 무시하고,
+    // 두 번 연달아 닫혔다고 할 때만 믿습니다.
+    var gone2 = 0;
     parkPoll = setInterval(function(){
-      var gone = true;
-      try{ gone = !parkWin || parkWin.closed; }catch(e){}
-      if(gone) parkBackToStart();
+      if(Date.now() - parkOpenedAt < 5000) return;
+      var gone = false;
+      try{ gone = !parkWin || parkWin.closed; }catch(e){ gone = false; }
+      gone2 = gone ? gone2 + 1 : 0;
+      if(gone2 >= 2) parkBackToStart();
     }, 1000);
   }
 
