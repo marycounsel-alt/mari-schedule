@@ -3390,7 +3390,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-15 h';
+  var APP_VERSION = '2026-12-15 i';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -3512,7 +3512,13 @@
         '주차 등록은 <b>최대 2시간까지만</b> 해주시기를 부탁드립니다.</p>';
       // 주차 사이트는 남의 사이트라 저희가 닫아드릴 수 없어요.
       // 손님이 직접 왼쪽 위 X 를 눌러야 이 화면으로 돌아옵니다.
-      html += '<p class="park-back">등록을 마치면 <b>왼쪽 위 &times;</b> 를 눌러주세요</p>';
+      if(isInstalledApp()){
+        // 설치한 앱에서 열면 주차 창을 우리가 닫을 수 없어요.
+        html += '<p class="park-back">등록을 마치면 <b>왼쪽 위 &times;</b> 를 눌러주세요</p>';
+      } else {
+        // 크롬 탭이면 2분 뒤 우리가 닫고 첫 화면으로 돌려드립니다.
+        html += '<p class="park-back">등록을 마치면 <b>잠시 뒤</b> 이 화면으로 돌아옵니다</p>';
+      }
       html += '</div>';
 
       html += '<button class="btn btn-line" id="kiosk-again">완료</button>';
@@ -6367,6 +6373,20 @@
      홈 버튼과 멀티창 버튼 자체를 '못 누르게' 하는 건 웹에서는 불가능해요.
      그건 안드로이드의 '앱 고정' 기능으로 잠가야 합니다. */
   var kioskWakeLock = null;
+
+  /* 홈화면에 '설치한 앱'으로 띄웠는지, 크롬 탭으로 띄웠는지 구분합니다.
+     설치한 앱  — 주차 창을 우리가 못 닫습니다 (손님이 왼쪽 위 X)
+     크롬 탭    — 우리가 연 탭이라 2분 뒤 우리가 닫아드릴 수 있습니다 */
+  function isInstalledApp(){
+    try{
+      if(navigator.standalone === true) return true;
+      if(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+      if(window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches
+         && !document.fullscreenElement && !document.webkitFullscreenElement) return true;
+    }catch(e){}
+    return false;
+  }
+  window.__setInstalled = function(v){ isInstalledApp = function(){ return !!v; }; };  // 점검용
 
   function kioskFullscreen(){
     if(!state.kiosk) return;
