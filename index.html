@@ -472,6 +472,14 @@
   .kiosk-state{ flex:none; font-size:.9rem; font-weight:700; }
   .kiosk-state.ok{ color:var(--accent); }
   .kiosk-state.off{ color:var(--ink-faint); }
+  .attend-pre{
+    margin-top:16px; padding:14px 16px;
+    background:var(--surface-2); border:1px dashed var(--line); border-radius:14px;
+  }
+  .attend-pre-head{
+    font-size:.8rem; font-weight:800; letter-spacing:.02em;
+    color:var(--accent); margin-bottom:6px;
+  }
   .kiosk-foot-btns{
     margin:auto auto 0; display:flex; align-items:center; justify-content:center; gap:2px;
   }
@@ -3347,7 +3355,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-15 b';
+  var APP_VERSION = '2026-12-15 c';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -3498,8 +3506,6 @@
     // 잠금 해제 — 눈에 잘 안 띄게 아래 구석에 둡니다
     html += '<div class="kiosk-foot-btns">';
     html += '<button class="kiosk-exit" id="kiosk-exit">관리자</button>';
-    html += '<span class="kiosk-foot-sep">·</span>';
-    html += '<button class="kiosk-exit" id="kiosk-parkcheck">주차 로그인 확인</button>';
     html += '</div>';
     html += kioskUnlockModal();
     html += '</div>';
@@ -5484,6 +5490,17 @@
     html += '</ul>';
 
     html += '<div class="note-msg" style="margin-top:14px;">오늘 예약 '+todays.length+'건 중 '+done+'건 출석했어요.</div>';
+
+    // 아침 점검 — 주차 할인은 남의 사이트라 오래 안 쓰면 로그인이 풀립니다.
+    // 시작하기 전에 여기서 한 번 보고 들어가시면 돼요.
+    html += '<div class="attend-pre">';
+    html += '<div class="attend-pre-head">시작하기 전에</div>';
+    html += '<p class="muted" style="margin:0 0 10px;line-height:1.7;font-size:.86rem;">' +
+      '주차 할인은 오래 안 쓰면 로그인이 풀립니다. 풀려 있으면 손님이 로그인 화면을 보게 돼요. ' +
+      '긴 휴일 뒤에는 꼭 확인해주세요.</p>';
+    html += '<button class="btn btn-line btn-sm" id="attend-parkcheck" style="margin-top:0;width:auto;">주차 로그인 확인</button>';
+    html += '</div>';
+
     html += '<button class="btn btn-primary" id="attend-start">출석 화면 시작</button>';
     html += '</div>';
     return html;
@@ -6608,12 +6625,6 @@
     if(exit) exit.addEventListener('click', function(){
       state.attendUnlock = 'exit'; state.attendUnlockErr = ''; render();
     });
-    // 주차 로그인 확인 — 아침에 선생님이 로그인 상태를 보러 들어갑니다.
-    // 비밀번호를 걸어둬서 손님이 눌러도 그냥 지나갑니다.
-    var pchk = document.getElementById('kiosk-parkcheck');
-    if(pchk) pchk.addEventListener('click', function(){
-      state.attendUnlock = 'park'; state.attendUnlockErr = ''; render();
-    });
     var close = document.getElementById('kiosk-unlock-close');
     if(close) close.addEventListener('click', function(){
       state.attendUnlock = ''; state.attendUnlockErr = ''; render();
@@ -6645,6 +6656,13 @@
   function bindAttendPanel(){
     var go = document.getElementById('attend-start');
     if(go) go.addEventListener('click', function(){ enterKiosk(); });
+    // 주차 페이지를 새 창으로 띄웁니다. 확인만 하고 닫으시면 돼요.
+    var pc = document.getElementById('attend-parkcheck');
+    if(pc) pc.addEventListener('click', function(){
+      var w = null;
+      try{ w = window.open(PARKING_URL, '_blank'); }catch(e){}
+      if(!w) showToast('새 창이 막혀 있어요. 크롬에서 webdc.nicepark.co.kr 로 직접 확인해주세요.');
+    });
   }
 
   function bindApp(){
