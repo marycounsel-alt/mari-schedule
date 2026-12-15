@@ -3343,7 +3343,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-10 a';
+  var APP_VERSION = '2026-12-15 a';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -6443,7 +6443,44 @@
 
     bindKioskCards();
     bindKioskRest();
+    bindLogoHold();
     kioskViewportSync();
+  }
+
+  /* ---- 로고 길게 누르기 ----
+     선생님이 아침에 주차 로그인을 확인할 수 있게, 화면 위 로고를
+     2초간 누르고 있으면 주차 페이지가 열립니다.
+     화면에는 아무 표시도 없어서 손님은 모르고, 그냥 터치해서는 안 열려요. */
+  var LOGO_HOLD = 2000;
+
+  function bindLogoHold(){
+    document.querySelectorAll('.kiosk-logo').forEach(function(el){
+      var timer = null;
+      var start = function(){
+        kioskTouch();
+        if(timer) clearTimeout(timer);
+        el.style.transition = 'opacity ' + LOGO_HOLD + 'ms linear';
+        el.style.opacity = '0.45';          // 누르고 있는 동안만 천천히 흐려집니다
+        timer = setTimeout(function(){
+          timer = null;
+          reset();
+          openParking();
+        }, LOGO_HOLD);
+      };
+      var reset = function(){
+        if(timer){ clearTimeout(timer); timer = null; }
+        el.style.transition = 'opacity 150ms linear';
+        el.style.opacity = '';
+      };
+      el.addEventListener('pointerdown', start);
+      ['pointerup','pointercancel','pointerleave','dragstart'].forEach(function(ev){
+        el.addEventListener(ev, reset);
+      });
+      // 길게 눌렀을 때 뜨는 '이미지 저장' 메뉴를 막습니다
+      el.addEventListener('contextmenu', function(ev){ ev.preventDefault(); });
+      el.style.webkitTouchCallout = 'none';
+      el.style.userSelect = 'none';
+    });
   }
 
   /* ---- 주차 등록 ----
