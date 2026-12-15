@@ -480,6 +480,34 @@
     font-size:.8rem; font-weight:800; letter-spacing:.02em;
     color:var(--accent); margin-bottom:6px;
   }
+  /* 앱 안에 끼워 띄운 주차 페이지 */
+  .park-frame{
+    position:fixed; inset:0; z-index:60;
+    background:var(--surface); display:flex; flex-direction:column;
+  }
+  .park-frame-bar{
+    flex:none; display:flex; align-items:center; gap:12px;
+    padding:calc(10px + env(safe-area-inset-top,0px)) 14px 10px;
+    background:var(--accent); color:var(--accent-ink);
+  }
+  .park-frame-title{ flex:1; font-size:1rem; font-weight:800; }
+  .park-frame-count{
+    font-size:.95rem; font-weight:800; font-variant-numeric:tabular-nums;
+    background:rgba(255,255,255,.22); padding:4px 12px; border-radius:999px;
+  }
+  .park-frame-close{
+    border:none; border-radius:10px; padding:9px 18px;
+    background:rgba(255,255,255,.22); color:#fff;
+    font-family:inherit; font-size:.95rem; font-weight:800; cursor:pointer;
+  }
+  .park-frame iframe{ flex:1; width:100%; border:none; background:#fff; }
+  .park-frame-foot{
+    flex:none; display:flex; align-items:center; justify-content:center; gap:12px;
+    padding:12px 14px calc(12px + env(safe-area-inset-bottom,0px));
+    background:var(--surface-2); border-top:1px solid var(--line);
+    font-size:.88rem; color:var(--ink-soft); font-weight:600;
+  }
+  .park-frame-foot[hidden]{ display:none; }
   .kiosk-foot-btns{
     margin:auto auto 0; display:flex; align-items:center; justify-content:center; gap:2px;
   }
@@ -1839,6 +1867,7 @@
     attendQuery: '',          // 이름 또는 전화 뒷자리
     attendDone: null,         // 방금 출석 처리한 사람 (큰 확인 화면)
     attendBusy: false,
+    parkFrame: false,         // 주차 페이지를 앱 안에 끼워 띄우는 중인가
     attendUnlock: '',         // 비밀번호 창 — '' | 'exit'(화면 끝내기) | 'park'(주차 로그인 확인)
     attendUnlockErr: '',
     // ---- 문자 보내기 ----
@@ -3355,7 +3384,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-15 e';
+  var APP_VERSION = '2026-12-15 f';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -3480,7 +3509,9 @@
       html += '<button class="btn btn-line" id="kiosk-again">완료</button>';
       html += '<div class="kiosk-countdown" id="kiosk-count">잠시 후 처음 화면으로 돌아갑니다</div>';
       html += '</div>';      // done-col
-      html += '</div></div>';
+      html += '</div>';      // kiosk-done
+      html += kioskFrame();  // 주차 페이지는 완료 화면 위에도 떠야 합니다
+      html += '</div>';
       return html;
     }
 
@@ -3507,7 +3538,29 @@
     html += '<div class="kiosk-foot-btns">';
     html += '<button class="kiosk-exit" id="kiosk-exit">관리자</button>';
     html += '</div>';
+    html += kioskFrame();
     html += kioskUnlockModal();
+    html += '</div>';
+    return html;
+  }
+
+  /* ---- 앱 안에 끼워 띄우는 주차 페이지 ----
+     밖으로 나가지 않으니 2분 뒤 저희가 직접 닫을 수 있습니다.
+     다만 나이스파크가 "남의 화면 안에는 안 들어간다"고 막아두면 비어 보여요.
+     그때를 위해 아래에 '새 창으로 열기'를 함께 둡니다. */
+  function kioskFrame(){
+    if(!state.parkFrame) return '';
+    var html = '<div class="park-frame" id="park-frame">';
+    html += '<div class="park-frame-bar">';
+    html += '<span class="park-frame-title">주차 등록</span>';
+    html += '<span class="park-frame-count" id="park-count"></span>';
+    html += '<button class="park-frame-close" id="park-frame-close">닫기</button>';
+    html += '</div>';
+    html += '<iframe id="park-iframe" src="'+esc(PARKING_URL)+'" referrerpolicy="no-referrer"></iframe>';
+    html += '<div class="park-frame-foot" id="park-fallback" hidden>';
+    html += '<span>화면이 비어 있나요?</span>';
+    html += '<button class="btn btn-line btn-sm" id="park-fallback-go" style="margin-top:0;width:auto;">새 창으로 열기</button>';
+    html += '</div>';
     html += '</div>';
     return html;
   }
@@ -6399,6 +6452,8 @@
     try{ localStorage.removeItem(KIOSK_KEY); }catch(e){}
     parkCloseWin();
     stopParkWatch();
+    stopParkFrame();
+    state.parkFrame = false;
     kioskReleaseAwake();
     kioskExitFullscreen();
     document.documentElement.style.removeProperty('--kiosk-vh');
@@ -6447,7 +6502,7 @@
 
     if(kioskIdleTimer) clearTimeout(kioskIdleTimer);
     kioskIdleTimer = setTimeout(function(){
-      if(!state.kiosk) return;
+      if(!state.kiosk || state.parkFrame) return;
       if(!state.attendQuery && !state.attendDone && !state.attendUnlock) return;
       state.attendQuery = ''; state.attendDone = null;
       state.attendUnlock = ''; state.attendUnlockErr = '';
@@ -6458,7 +6513,7 @@
     // 입력칸을 한 번 누르면 바로 다시 올라와요.
     if(kioskKbTimer) clearTimeout(kioskKbTimer);
     kioskKbTimer = setTimeout(function(){
-      if(!state.kiosk || state.attendUnlock) return;
+      if(!state.kiosk || state.attendUnlock || state.parkFrame) return;
       var el = document.getElementById('kiosk-q');
       if(!el || document.activeElement !== el) return;
       kioskKbIdle = true;
@@ -6502,6 +6557,7 @@
 
     bindKioskCards();
     bindKioskRest();
+    bindParkFrame();
     kioskViewportSync();
   }
 
@@ -6568,6 +6624,64 @@
     state.attendQuery = '';
     if(state.kiosk) render();
   }
+  /* 앱 안에 끼워서 띄우기 — 밖으로 안 나가니 2분 뒤 저희가 닫을 수 있습니다. */
+  var frameTimer = null, frameTick = null, frameFallbackTimer = null;
+
+  function stopParkFrame(){
+    if(frameTimer){ clearTimeout(frameTimer); frameTimer = null; }
+    if(frameTick){ clearInterval(frameTick); frameTick = null; }
+    if(frameFallbackTimer){ clearTimeout(frameFallbackTimer); frameFallbackTimer = null; }
+  }
+  function closeParkFrame(){
+    stopParkFrame();
+    state.parkFrame = false;
+    state.attendDone = null;
+    state.attendQuery = '';
+    if(state.kiosk) render();
+  }
+  function openParkFrame(){
+    stopDoneCountdown();
+    stopParkWatch();
+    state.attendQuery = '';
+    state.parkFrame = true;
+    render();
+  }
+  function bindParkFrame(){
+    if(!state.parkFrame) return;
+    stopParkFrame();
+
+    var left = parkWait;
+    var paint = function(){
+      var el = document.getElementById('park-count');
+      if(!el) return;
+      var m = Math.floor(left / 60), sec = left % 60;
+      el.textContent = m + ':' + (sec < 10 ? '0' : '') + sec;
+    };
+    paint();
+    frameTick = setInterval(function(){
+      left--;
+      if(left <= 0){ clearInterval(frameTick); frameTick = null; return; }
+      paint();
+    }, 1000);
+    frameTimer = setTimeout(closeParkFrame, parkWait * 1000);
+
+    var close = document.getElementById('park-frame-close');
+    if(close) close.addEventListener('click', closeParkFrame);
+
+    // 5초가 지나도 화면이 비어 보이면 새 창으로 갈 수 있게 해둡니다
+    frameFallbackTimer = setTimeout(function(){
+      var fb = document.getElementById('park-fallback');
+      if(fb) fb.hidden = false;
+    }, 5000);
+    var go = document.getElementById('park-fallback-go');
+    if(go) go.addEventListener('click', function(){
+      stopParkFrame();
+      state.parkFrame = false;
+      render();
+      openParking();
+    });
+  }
+
   function openParking(){
     stopDoneCountdown();
     stopParkWatch();
@@ -6658,7 +6772,7 @@
     if(state.attendDone && !kioskDoneTimer) startDoneCountdown();
 
     var park = document.getElementById('kiosk-park');
-    if(park) park.addEventListener('click', openParking);
+    if(park) park.addEventListener('click', openParkFrame);
 
     var exit = document.getElementById('kiosk-exit');
     if(exit) exit.addEventListener('click', function(){
