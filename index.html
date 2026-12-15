@@ -486,6 +486,13 @@
     font-size:.8rem; font-weight:800; letter-spacing:.02em;
     color:var(--accent); margin-bottom:6px;
   }
+  .park-same{
+    display:flex; gap:9px; align-items:flex-start;
+    margin-top:12px; padding-top:12px; border-top:1px solid var(--line);
+    font-size:.82rem; line-height:1.6; color:var(--ink-soft); cursor:pointer;
+  }
+  .park-same input{ margin-top:3px; width:17px; height:17px; flex:none; }
+  .park-same b{ color:var(--ink); font-weight:800; }
   /* 앱 안에 끼워 띄운 주차 페이지 */
   .park-frame{
     position:fixed; inset:0; z-index:60;
@@ -1824,6 +1831,7 @@
   /* ---------------- state ---------------- */
   var state = {
     dbReady: null,            // null = unknown, false = unavailable, true = ready
+    authResolved: false,      // 파이어베이스가 로그인 여부를 알려줬나
     db: null,
     auth: null,
     session: null,            // {accountId} — Firebase 인증 상태에서 나와요
@@ -2051,7 +2059,12 @@
 
       // 태블릿이 꺼졌다 켜져도 출석 화면으로 돌아옵니다
       try{ if(localStorage.getItem(KIOSK_KEY) === '1') state.kiosk = true; }catch(e){}
+      // 혹시 로그인 응답이 영영 안 오면 로딩 화면에 갇히지 않게 합니다
+      setTimeout(function(){
+        if(!state.authResolved){ state.authResolved = true; render(); }
+      }, 8000);
       backend.auth.onChange(function(user){
+        state.authResolved = true;     // 로그인 여부가 확정됐습니다
         if(signupInProgress) return;
         if(user){
           state.session = { accountId: user.uid };
@@ -2803,6 +2816,10 @@
     if(state.dbReady === null){ root.innerHTML = tplLoading(); bindLoading(); return; }
     if(state.dbReady === false){ root.innerHTML = tplUnavailable(); bindUnavailable(); return; }
     if(state.session && state.account === undefined){ root.innerHTML = tplLoading(); bindLoading(); return; }
+    // 파이어베이스가 "로그인돼 있나?" 를 아직 안 알려준 사이에
+    // 로그인 화면을 그려버리면, 새로고침할 때마다 로그인 창이 번쩍합니다.
+    // 대기실 태블릿이 2분마다 되돌아올 때 손님이 그걸 보게 돼요.
+    if(!state.authResolved){ root.innerHTML = tplLoading(); bindLoading(); return; }
 
     if(!state.session || !state.account){
       root.innerHTML = tplAuth();
@@ -3390,7 +3407,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-15 i';
+  var APP_VERSION = '2026-12-15 l';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -5567,6 +5584,14 @@
       '주차 할인은 오래 안 쓰면 로그인이 풀립니다. 풀려 있으면 손님이 로그인 화면을 보게 돼요. ' +
       '긴 휴일 뒤에는 꼭 확인해주세요.</p>';
     html += '<button class="btn btn-line btn-sm" id="attend-parkcheck" style="margin-top:0;width:auto;">주차 로그인 확인</button>';
+
+    // 키오스크 전용 브라우저(풀리키오스크 등)는 새 창을 막습니다.
+    // 그런 태블릿에서는 같은 창에서 열어야 주차 페이지가 뜹니다.
+    html += '<label class="park-same"><input type="checkbox" id="attend-parksame"' +
+      (parkSameWindow() ? ' checked' : '') + '/>' +
+      '<span><b>주차 페이지를 같은 창에서 열기</b><br/>' +
+      '풀리키오스크처럼 새 창을 막는 앱으로 띄울 때만 켜주세요. ' +
+      '이 태블릿에만 적용됩니다.</span></label>';
     html += '</div>';
 
     html += '<button class="btn btn-primary" id="attend-start">출석 화면 시작</button>';
@@ -6377,6 +6402,27 @@
   /* 홈화면에 '설치한 앱'으로 띄웠는지, 크롬 탭으로 띄웠는지 구분합니다.
      설치한 앱  — 주차 창을 우리가 못 닫습니다 (손님이 왼쪽 위 X)
      크롬 탭    — 우리가 연 탭이라 2분 뒤 우리가 닫아드릴 수 있습니다 */
+  /* 풀리키오스크 같은 '키오스크 전용 브라우저' 안인지 봅니다.
+     이런 앱은 새 창을 막아두기 때문에 같은 창에서 이동해야 해요. */
+  var PARK_SAME_KEY = 'mari-park-same-v1';
+  function parkSameWindow(){
+    try{ if(localStorage.getItem(PARK_SAME_KEY) === '1') return true; }catch(e){}
+    return false;
+  }
+  function setParkSameWindow(on){
+    try{ on ? localStorage.setItem(PARK_SAME_KEY, '1') : localStorage.removeItem(PARK_SAME_KEY); }catch(e){}
+  }
+  function isKioskBrowser(){
+    if(parkSameWindow()) return true;      // 선생님이 직접 켜둔 경우
+    try{
+      if(window.fully) return true;
+      var ua = String(navigator.userAgent || '');
+      if(/Fully|KioskBrowser|kiosk/i.test(ua)) return true;
+    }catch(e){}
+    return false;
+  }
+  window.__setKioskBrowser = function(v){ isKioskBrowser = function(){ return !!v; }; };  // 점검용
+
   function isInstalledApp(){
     try{
       if(navigator.standalone === true) return true;
@@ -6716,6 +6762,14 @@
     stopParkWatch();
     state.attendQuery = '';
 
+    // 키오스크 브라우저(풀리키오스크 등)는 새 창·팝업을 막아둡니다.
+    // 그런 데서는 같은 창에서 바로 이동해야 주차 페이지가 열립니다.
+    // 돌아오는 건 그 앱의 '자리비움 되돌리기'(Auto Reload on Idle)가 해줍니다.
+    if(isKioskBrowser()){
+      try{ window.location.href = PARKING_URL; }catch(e){}
+      return;
+    }
+
     var w = null;
     try{ w = window.open(PARKING_URL, '_blank'); }catch(e){}
     if(!w){
@@ -6746,6 +6800,7 @@
       gone2 = gone ? gone2 + 1 : 0;
       if(gone2 >= 2) parkBackToStart();
     }, 1000);
+
   }
 
   // 결과 목록만 다시 그리고, 그 안의 출석 버튼만 다시 연결합니다
@@ -6846,6 +6901,13 @@
       var w = null;
       try{ w = window.open(PARKING_URL, '_blank'); }catch(e){}
       if(!w) showToast('새 창이 막혀 있어요. 크롬에서 webdc.nicepark.co.kr 로 직접 확인해주세요.');
+    });
+    var ps = document.getElementById('attend-parksame');
+    if(ps) ps.addEventListener('change', function(){
+      setParkSameWindow(ps.checked);
+      showToast(ps.checked
+        ? '같은 창에서 열립니다. 돌아오는 건 키오스크 앱의 자리비움 설정이 해줍니다.'
+        : '새 창으로 열립니다.');
     });
   }
 
