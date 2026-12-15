@@ -3355,7 +3355,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-15 c';
+  var APP_VERSION = '2026-12-15 d';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -6428,9 +6428,16 @@
   }
 
   var kioskIdleTimer = null;
+  var kioskKbTimer = null;
+  var kioskKbIdle = false;        // 키보드를 내려둔 상태인가 (다시 올리지 않으려고)
+  var KB_IDLE = 120000;           // 2분 손 안 대면 키보드 내리기
+  window.__setKbIdle = function(ms){ KB_IDLE = ms; };   // 점검용
+
   // 누가 이름을 치다 그냥 가버리면 화면에 남아 있게 됩니다.
   // 잠시 손을 안 대면 스스로 지워요.
   function kioskTouch(){
+    kioskKbIdle = false;          // 화면을 건드렸으니 키보드는 다시 써도 됩니다
+
     if(kioskIdleTimer) clearTimeout(kioskIdleTimer);
     kioskIdleTimer = setTimeout(function(){
       if(!state.kiosk) return;
@@ -6439,6 +6446,18 @@
       state.attendUnlock = ''; state.attendUnlockErr = '';
       render();
     }, 60000);
+
+    // 2분간 아무도 안 쓰면 키보드를 내립니다 (대기실 화면이 깔끔하게 보이도록).
+    // 입력칸을 한 번 누르면 바로 다시 올라와요.
+    if(kioskKbTimer) clearTimeout(kioskKbTimer);
+    kioskKbTimer = setTimeout(function(){
+      if(!state.kiosk || state.attendUnlock) return;
+      var el = document.getElementById('kiosk-q');
+      if(!el || document.activeElement !== el) return;
+      kioskKbIdle = true;
+      try{ el.blur(); }catch(e){}
+      setTimeout(kioskViewportSync, 300);
+    }, KB_IDLE);
   }
 
   function bindKiosk(){
@@ -6460,9 +6479,12 @@
         setTimeout(kioskViewportSync, 700);
       });
       q.addEventListener('blur', function(){ setTimeout(kioskViewportSync, 300); });
-      if(!state.attendDone && document.activeElement !== q){
+      // 키보드를 일부러 내려둔 상태면 다시 올리지 않습니다
+      if(!state.attendDone && !kioskKbIdle && document.activeElement !== q){
         try{ q.focus(); }catch(e){}
       }
+      // 입력칸을 누르면 다시 쓰는 중이라는 뜻
+      q.addEventListener('pointerdown', function(){ kioskKbIdle = false; kioskTouch(); });
     }
     if(clear) clear.addEventListener('click', function(){
       state.attendQuery = '';
