@@ -1935,7 +1935,25 @@
 
   function pad2(n){ return n < 10 ? '0'+n : ''+n; }
   function fmtDate(y,m,d){ return y+'-'+pad2(m+1)+'-'+pad2(d); }
-  function todayStr(){ return fmtDate(today.getFullYear(), today.getMonth(), today.getDate()); }
+  // 날짜는 '물어볼 때마다' 새로 셉니다.
+  //
+  // 예전에는 페이지를 연 순간의 날짜를 계속 들고 있었어요.
+  // 대기실 태블릿은 며칠씩 켜둔 채로 새로고침이 안 되니까,
+  // 자정이 지나도 어제 날짜로 찾아서 "오늘은 예약이 없어요" 가 떴습니다.
+  function todayStr(){
+    var d = new Date();
+    return fmtDate(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+
+  // 자정이 지나면 화면을 스스로 다시 그립니다 (태블릿을 며칠씩 켜두니까요)
+  var dayWatch = todayStr();
+  setInterval(function(){
+    var now = todayStr();
+    if(now === dayWatch) return;
+    dayWatch = now;
+    if(state.kiosk){ state.attendQuery = ''; state.attendDone = null; }
+    render();
+  }, 60000);
   function fmtDateOnly(iso){ return iso ? String(iso).slice(0,10) : '-'; }
 
   // 이메일·전화번호를 눌러서 바로 메일 앱 / 전화 앱으로 넘어가게 합니다.
@@ -3407,7 +3425,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-15 l';
+  var APP_VERSION = '2026-12-17 a';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -4413,7 +4431,7 @@
   function tplBirthSelects(birth){
     var parts = String(birth||'').split('-');
     var by = parts[0]||'', bm = parts[1]||'', bd = parts[2]||'';
-    var thisYear = today.getFullYear();
+    var thisYear = new Date().getFullYear();
 
     var html = '<select id="cl-birth-y"><option value="">년</option>';
     for(var y = thisYear; y >= thisYear-100; y--){
@@ -6991,7 +7009,8 @@
       state.view.month++; if(state.view.month>11){ state.view.month=0; state.view.year++; } render();
     });
     if(todayBtn) todayBtn.addEventListener('click', function(){
-      state.view.year = today.getFullYear(); state.view.month = today.getMonth(); render();
+      var n = new Date();
+      state.view.year = n.getFullYear(); state.view.month = n.getMonth(); render();
     });
 
     document.querySelectorAll('[data-colormode]').forEach(function(btn){
