@@ -3425,7 +3425,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-17 a';
+  var APP_VERSION = '2026-12-18 a';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -3908,6 +3908,31 @@
       '<b>당일취소</b>로 저장돼요. 상담 회차에서는 빠지고, 일정 내려받기에서 ' +
       '그 상담타입 바로 아래 <b>「○○ 당일취소」</b> 줄로 따로 셉니다.</div>';
     html += '</div>';
+
+    /* ---- 상담타입 ----
+       상담타입은 '일정'이 아니라 '내담자'에게 붙어 있습니다.
+       그래서 여기서 고치면 회원 관리의 그 내담자 타입도 같이 바뀝니다.
+       (일정마다 따로 두면 엑셀 집계가 어긋나요)
+       상담타입은 관리자와 일정 관리 권한자에게만 보입니다. */
+    if(canManageSchedule()){
+      html += '<div class="field">';
+      html += '<div class="label-row"><label for="ef-type">상담타입</label>';
+      if(!linked){
+        html += '<div class="label-checks">' +
+          '<label class="label-check" for="ef-addclient">' +
+          '<input type="checkbox" id="ef-addclient"/>회원 관리에도 등록</label>' +
+          '</div>';
+      }
+      html += '</div>';
+      html += '<div class="ac-wrap"><input id="ef-type" autocomplete="off" placeholder="예: 일반, 바우처01" value="'+
+        esc(linked ? typeOf(linked) : '')+'"/>' +
+        '<div class="ac-list" id="ef-type-ac" hidden></div></div>';
+      html += '<div class="hint">'+(linked
+        ? '<b>'+esc(linked.name)+'</b> 님의 상담타입이에요. 여기서 고치면 <b>회원 관리에도 똑같이</b> 반영됩니다.'
+        : '회원 관리에 없는 이름이에요. <b>「회원 관리에도 등록」</b>을 체크하면 이 이름으로 내담자를 새로 만들고 상담타입을 붙여둡니다.')+
+        '</div>';
+      html += '</div>';
+    }
     html += '<div class="field"><label for="ef-date">날짜</label><input type="date" id="ef-date" value="'+esc(entry.date||'')+'"/></div>';
 
     // 출석 — 태블릿에서 찍힌 걸 선생님이 고치거나 지울 수 있게,
@@ -7157,6 +7182,9 @@
       // 화면을 다시 그리기 전에 입력칸에 직접 넣어야 살아남아요.
       var pe = document.getElementById('ef-prior');
       if(pe) pe.value = (cl && priorOf(cl)) ? priorOf(cl) : '';
+      // 상담타입도 그 내담자에게 저장된 값으로 바꿔둡니다
+      var te = document.getElementById('ef-type');
+      if(te) te.value = cl ? (typeOf(cl) || '') : '';
       // `change` on a text input fires mid-blur; rebuilding the DOM right then
       // throws ("node to be removed is no longer a child"). Let blur finish.
       setTimeout(render, 0);
@@ -7222,6 +7250,7 @@
     if(interpEl) interpEl.addEventListener('change', function(){ syncKind('interp'); });
     if(cancelEl) cancelEl.addEventListener('change', function(){ syncKind('cancel'); });
 
+    attachAutocomplete('ef-type', 'ef-type-ac', typeSuggestions);
     attachAutocomplete('ef-title', 'ef-title-ac', function(){
       return clientsSorted().map(function(cl){ return cl.name; });
     }, applyClientLink);
@@ -7364,6 +7393,41 @@
         updatedAt: new Date().toISOString()
       };
 
+      /* ---- 상담타입 / 회원 관리 연동 ----
+         · 등록된 내담자면 → 그 사람의 상담타입을 고쳐 씁니다 (회원 관리에 바로 반영)
+         · 새 이름인데 「회원 관리에도 등록」을 체크했으면 → 내담자를 새로 만들고 타입을 붙입니다
+         상담타입 칸이 아예 없으면(권한 없는 구성원) 아무것도 건드리지 않아요. */
+      var typeEl = document.getElementById('ef-type');
+      var wantType = typeEl ? typeEl.value.trim() : null;
+      var addChk = document.getElementById('ef-addclient');
+      var wantAdd = !!(addChk && addChk.checked);
+
+      var clientPrep = Promise.resolve();
+      if(!linkedClient && wantAdd){
+        clientPrep = clientPrep.then(function(){
+          var cref = state.db.collection('clients').doc();
+          var now = new Date().toISOString();
+          return cref.set({
+            orgId: myOrgId(), name: title, counselorId: counselorId,
+            createdAt: now, updatedAt: now
+          }).then(function(){
+            payload.clientId = cref.id;
+            if(!wantType) return;
+            return state.db.collection('clienttypes').doc(cref.id).set({
+              orgId: myOrgId(), clientId: cref.id, type: wantType, updatedAt: now
+            });
+          });
+        });
+      } else if(linkedClient && wantType !== null && wantType !== typeOf(linkedClient)){
+        clientPrep = clientPrep.then(function(){
+          var tref = state.db.collection('clienttypes').doc(linkedClient.id);
+          return wantType
+            ? tref.set({ orgId: myOrgId(), clientId: linkedClient.id, type: wantType,
+                         updatedAt: new Date().toISOString() })
+            : tref.delete().catch(function(){});
+        });
+      }
+
       // 출석 — 체크를 풀면 지우고, 시간을 고치면 그 시각으로 다시 적습니다
       if(!isNew){
         var attEl = document.getElementById('ef-isatt');
@@ -7405,7 +7469,10 @@
       };
 
       if(!isNew){
-        state.db.collection('schedule').doc(state.editEntry.id).update(payload).then(done).catch(failed);
+        var editId = state.editEntry.id;
+        clientPrep.then(function(){
+          return state.db.collection('schedule').doc(editId).update(payload);
+        }).then(done).catch(failed);
         return;
       }
 
@@ -7414,7 +7481,7 @@
       var seriesId = dates.length > 1
         ? ('s' + Date.now().toString(36) + Math.random().toString(36).slice(2,8))
         : null;
-      var chain = priorWrite;
+      var chain = priorWrite.then(function(){ return clientPrep; });
       dates.forEach(function(d){
         chain = chain.then(function(){
           var body = Object.assign({ createdAt:new Date().toISOString() }, payload, { date:d });
