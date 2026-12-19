@@ -518,6 +518,13 @@
   }
   .park-same input{ margin-top:3px; width:17px; height:17px; flex:none; }
   .park-same b{ color:var(--ink); font-weight:800; }
+  .voice-lines{
+    margin-top:10px; padding:10px 12px; border-radius:10px;
+    background:var(--surface-2); font-size:.78rem; line-height:1.75; color:var(--ink-soft);
+  }
+  .voice-lines b{
+    display:inline-block; min-width:34px; color:var(--accent); font-weight:800;
+  }
   /* 앱 안에 끼워 띄운 주차 페이지 */
   .park-frame{
     position:fixed; inset:0; z-index:60;
@@ -2744,6 +2751,76 @@
     return (s && s.total > 1) ? s : null;
   }
 
+  /* ---------------- 안내 음성 (수업 종처럼) ----------------
+     대기실 태블릿이 정해진 분에 안내 방송을 합니다.
+     녹음 파일이 아니라 글자를 그때그때 읽는 방식이라, 멘트는 아래만 고치면 돼요.
+     이 태블릿에만 적용됩니다 (켜고 끈 상태를 이 기기에 저장해요). */
+  var VOICE_KEY = 'mari-voice-v1';
+  var VOICE_LINES = {
+    0:  '상담이 시작되었습니다.',
+    40: '상담이 끝났습니다. 보호자 상담이 진행됩니다.',
+    50: '모든 상담이 종료되었습니다. 다음 상담은 정시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.',
+    55: '5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.'
+  };
+  function voiceOn(){
+    try{ return localStorage.getItem(VOICE_KEY) === '1'; }catch(e){ return false; }
+  }
+  function setVoiceOn(on){
+    try{ on ? localStorage.setItem(VOICE_KEY, '1') : localStorage.removeItem(VOICE_KEY); }catch(e){}
+  }
+  // 키오스크 앱(풀리키오스크)에는 읽어주는 기능이 따로 있어요. 그게 가장 확실합니다.
+  // 없으면 브라우저가 가진 음성으로 넘어갑니다.
+  function speak(text){
+    try{
+      if(window.fully && typeof window.fully.textToSpeech === 'function'){
+        try{ window.fully.textToSpeech(text, 'ko_KR'); }
+        catch(e){ window.fully.textToSpeech(text); }
+        return true;
+      }
+    }catch(e){}
+    try{
+      if(window.speechSynthesis && window.SpeechSynthesisUtterance){
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ko-KR'; u.rate = 0.95;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(u);
+        return true;
+      }
+    }catch(e){}
+    return false;
+  }
+  // 그 시각(시 단위)에 걸쳐 있는 오늘 일정이 하나라도 있는지
+  function hourHasEntry(h){
+    if(h < 0 || h > 23) return false;
+    var t = todayStr();
+    var from = h * 60, to = from + 60;
+    return state.entries.some(function(e){
+      if(e.date !== t || isCancelled(e)) return false;
+      var st = hmToMin(e.start);
+      if(st === null || st === undefined || isNaN(st)) return false;
+      var en = hmToMin(e.end);
+      if(en === null || en === undefined || isNaN(en) || en <= st) en = st + 50;
+      return st < to && en > from;
+    });
+  }
+  var voiceLast = '';
+  function voiceTick(){
+    if(!state.kiosk || !voiceOn()) return;
+    var d = new Date();
+    var h = d.getHours(), mi = d.getMinutes();
+    if(VOICE_LINES[mi] === undefined) return;
+    var key = todayStr() + ' ' + h + ':' + mi;
+    if(voiceLast === key) return;
+    voiceLast = key;                       // 조건이 안 맞아도 이 칸은 지나갑니다
+    // 50분·55분 멘트는 '다음 시간'을 가리켜서, 다음 시간 일정도 같이 봅니다.
+    var ok = (mi === 55) ? hourHasEntry(h+1)
+           : (mi === 50) ? (hourHasEntry(h) || hourHasEntry(h+1))
+           : hourHasEntry(h);
+    if(ok) speak(VOICE_LINES[mi]);
+  }
+  setInterval(voiceTick, 5000);
+  window.__voiceTick = voiceTick;          // 점검용
+
   /* ---------------- 안내 토스트 ---------------- */
   var toastTimer = null;
   function showToast(msg){
@@ -3511,7 +3588,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-18 c';
+  var APP_VERSION = '2026-12-19 a';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -5812,6 +5889,20 @@
       '<span><b>주차 페이지를 같은 창에서 열기</b><br/>' +
       '풀리키오스크처럼 새 창을 막는 앱으로 띄울 때만 켜주세요. ' +
       '이 태블릿에만 적용됩니다.</span></label>';
+
+    // 안내 음성 — 수업 종처럼 정해진 분에 태블릿이 읽어줍니다.
+    html += '<label class="park-same"><input type="checkbox" id="attend-voice"' +
+      (voiceOn() ? ' checked' : '') + '/>' +
+      '<span><b>안내 음성 켜기</b><br/>' +
+      '정시 · 40분 · 50분 · 55분에 태블릿이 안내 방송을 합니다. ' +
+      '그 시간에 일정이 있을 때만 나와요. 이 태블릿에만 적용됩니다.</span></label>';
+    html += '<div class="voice-lines">' +
+      '<div><b>정시</b> 상담이 시작되었습니다.</div>' +
+      '<div><b>40분</b> 상담이 끝났습니다. 보호자 상담이 진행됩니다.</div>' +
+      '<div><b>50분</b> 모든 상담이 종료되었습니다. 다음 상담은 정시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.</div>' +
+      '<div><b>55분</b> 5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.</div>' +
+      '</div>';
+    html += '<button class="btn btn-line btn-sm" id="attend-voicetest" style="margin-top:10px;width:auto;">안내 음성 시험 재생</button>';
     html += '</div>';
 
     html += '<button class="btn btn-primary" id="attend-start">출석 화면 시작</button>';
@@ -7123,6 +7214,25 @@
       try{ w = window.open(PARKING_URL, '_blank'); }catch(e){}
       if(!w) showToast('새 창이 막혀 있어요. 크롬에서 webdc.nicepark.co.kr 로 직접 확인해주세요.');
     });
+    var vo = document.getElementById('attend-voice');
+    if(vo) vo.addEventListener('change', function(){
+      setVoiceOn(vo.checked);
+      if(vo.checked){
+        voiceLast = '';
+        speak('안내 음성을 켰습니다.');
+        showToast('안내 음성을 켰습니다. 태블릿 미디어 볼륨도 올려주세요.');
+      } else {
+        showToast('안내 음성을 껐습니다.');
+      }
+    });
+    var vt = document.getElementById('attend-voicetest');
+    if(vt) vt.addEventListener('click', function(){
+      var ok = speak('모든 상담이 종료되었습니다. 다음 상담은 정시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.');
+      showToast(ok
+        ? '소리가 안 들리면 태블릿 미디어 볼륨을 올려주세요.'
+        : '이 기기에서는 읽어주기를 쓸 수 없어요. 태블릿에서 다시 해보세요.');
+    });
+
     var ps = document.getElementById('attend-parksame');
     if(ps) ps.addEventListener('change', function(){
       setParkSameWindow(ps.checked);
