@@ -2756,12 +2756,20 @@
      녹음 파일이 아니라 글자를 그때그때 읽는 방식이라, 멘트는 아래만 고치면 돼요.
      이 태블릿에만 적용됩니다 (켜고 끈 상태를 이 기기에 저장해요). */
   var VOICE_KEY = 'mari-voice-v1';
-  var VOICE_LINES = {
-    0:  '상담이 시작되었습니다.',
-    40: '상담이 끝났습니다. 보호자 상담이 진행됩니다.',
-    50: '모든 상담이 종료되었습니다. 다음 상담은 정시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.',
-    55: '5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.'
-  };
+  var VOICE_START  = '상담이 시작되었습니다.';
+  var VOICE_PARENT = '상담이 끝났습니다. 보호자 상담이 진행됩니다.';
+  var VOICE_SOON   = '5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.';
+  function voiceAllDone(nextMin){
+    return '모든 상담이 종료되었습니다. 다음 상담은 ' + spokenTime(nextMin) +
+      '에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.';
+  }
+  // 16:00 -> "오후 4시",  10:35 -> "오전 10시 35분"
+  function spokenTime(min){
+    var h = Math.floor(min / 60), mi = min % 60;
+    var ampm = h < 12 ? '오전' : '오후';
+    var h12 = h % 12; if(h12 === 0) h12 = 12;
+    return ampm + ' ' + h12 + '시' + (mi ? ' ' + mi + '분' : '');
+  }
   function voiceOn(){
     try{ return localStorage.getItem(VOICE_KEY) === '1'; }catch(e){ return false; }
   }
@@ -2789,37 +2797,74 @@
     }catch(e){}
     return false;
   }
-  // 그 시각(시 단위)에 걸쳐 있는 오늘 일정이 하나라도 있는지
-  function hourHasEntry(h){
-    if(h < 0 || h > 23) return false;
+
+  /* 오늘 일정에서 '몇 분에 무슨 말을 할지' 시간표를 만듭니다.
+     고정 시각(정시·40분·50분·55분)이 아니라 그날 일정에 맞춰 잡아요.
+       · 주중처럼 15:00~15:50 이면 → 15:00, 15:40, 15:50, 15:55 로 똑같이 나옵니다.
+       · 토요일처럼 09:45~10:35 이면 → 09:45, 10:25, 10:35, (다음 시작 5분 전) 로 맞춰집니다.
+     시간표를 따로 적어둘 필요가 없어요. 일정만 제대로 넣으면 알아서 따라갑니다. */
+  function voicePlan(){
     var t = todayStr();
-    var from = h * 60, to = from + 60;
-    return state.entries.some(function(e){
-      if(e.date !== t || isCancelled(e)) return false;
+    var list = [];
+    state.entries.forEach(function(e){
+      if(e.date !== t || isCancelled(e)) return;
       var st = hmToMin(e.start);
-      if(st === null || st === undefined || isNaN(st)) return false;
+      if(st === null || st === undefined || isNaN(st)) return;
       var en = hmToMin(e.end);
       if(en === null || en === undefined || isNaN(en) || en <= st) en = st + 50;
-      return st < to && en > from;
+      list.push({ s:st, e:en });
     });
+    var plan = {};
+    if(!list.length) return plan;
+
+    var seen = {};
+    list.forEach(function(x){ seen[x.s] = true; });
+    var startList = Object.keys(seen).map(Number).sort(function(a,b){ return a - b; });
+
+    // 한 시각에 할 말은 하나입니다. 먼저 잡힌 말이 이깁니다 (시작 > 보호자 > 예고 > 마무리).
+    function put(min, line){
+      if(min < 0 || min > 1439) return;
+      if(plan[min] === undefined) plan[min] = line;
+    }
+    startList.forEach(function(m){ put(m, VOICE_START); });          // 1) 시작
+    // 2) 다 끝난 시각 — 그때 진행 중인 상담이 없고, 뒤에 일정이 더 있을 때만.
+    //    쉬는 시간이 짧아 '5분 전 예고'와 겹치면 이쪽이 이깁니다
+    //    (다음 시작 시각을 말로 알려주니 예고까지 겸해요).
+    list.forEach(function(x){
+      var running = list.some(function(y){ return y.s <= x.e && y.e > x.e; });
+      if(running) return;
+      var next = null;
+      for(var i=0; i<startList.length; i++){
+        if(startList[i] >= x.e){ next = startList[i]; break; }
+      }
+      if(next === null) return;
+      put(x.e, voiceAllDone(next));
+    });
+    list.forEach(function(x){ put(x.e - 10, VOICE_PARENT); });       // 3) 끝나기 10분 전
+    startList.forEach(function(m){ put(m - 5, VOICE_SOON); });       // 4) 다음 시작 5분 전
+    return plan;
   }
-  var voiceLast = '';
+
+  var voiceLast = '', voiceSaidAt = {};
   function voiceTick(){
     if(!state.kiosk || !voiceOn()) return;
     var d = new Date();
-    var h = d.getHours(), mi = d.getMinutes();
-    if(VOICE_LINES[mi] === undefined) return;
-    var key = todayStr() + ' ' + h + ':' + mi;
-    if(voiceLast === key) return;
-    voiceLast = key;                       // 조건이 안 맞아도 이 칸은 지나갑니다
-    // 50분·55분 멘트는 '다음 시간'을 가리켜서, 다음 시간 일정도 같이 봅니다.
-    var ok = (mi === 55) ? hourHasEntry(h+1)
-           : (mi === 50) ? (hourHasEntry(h) || hourHasEntry(h+1))
-           : hourHasEntry(h);
-    if(ok) speak(VOICE_LINES[mi]);
+    var now = d.getHours() * 60 + d.getMinutes();
+    var key = todayStr() + ' ' + now;
+    if(voiceLast === key) return;          // 같은 분에 두 번 울리지 않게
+    voiceLast = key;
+    var line = voicePlan()[now];
+    if(!line) return;
+    // 선생님마다 끝나는 시각이 조금씩 다르면 같은 말이 연달아 나올 수 있어요.
+    // 6분 안에 했던 말은 건너뜁니다.
+    var last = voiceSaidAt[line];
+    if(last !== undefined && now - last < 6) return;
+    voiceSaidAt[line] = now;
+    speak(line);
   }
   setInterval(voiceTick, 5000);
   window.__voiceTick = voiceTick;          // 점검용
+  window.__voicePlan = voicePlan;          // 점검용
 
   /* ---------------- 안내 토스트 ---------------- */
   var toastTimer = null;
@@ -3588,7 +3633,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-19 a';
+  var APP_VERSION = '2026-12-19 b';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -5894,14 +5939,29 @@
     html += '<label class="park-same"><input type="checkbox" id="attend-voice"' +
       (voiceOn() ? ' checked' : '') + '/>' +
       '<span><b>안내 음성 켜기</b><br/>' +
-      '정시 · 40분 · 50분 · 55분에 태블릿이 안내 방송을 합니다. ' +
-      '그 시간에 일정이 있을 때만 나와요. 이 태블릿에만 적용됩니다.</span></label>';
+      '태블릿이 <b>그날 등록된 일정 시각에 맞춰</b> 안내 방송을 합니다. ' +
+      '시간표가 들쭉날쭉한 토요일에도 일정만 제대로 넣으면 알아서 따라갑니다. ' +
+      '이 태블릿에만 적용됩니다.</span></label>';
     html += '<div class="voice-lines">' +
-      '<div><b>정시</b> 상담이 시작되었습니다.</div>' +
-      '<div><b>40분</b> 상담이 끝났습니다. 보호자 상담이 진행됩니다.</div>' +
-      '<div><b>50분</b> 모든 상담이 종료되었습니다. 다음 상담은 정시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.</div>' +
-      '<div><b>55분</b> 5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.</div>' +
+      '<div><b>시작</b> 상담이 시작되었습니다.</div>' +
+      '<div><b>끝 10분 전</b> 상담이 끝났습니다. 보호자 상담이 진행됩니다.</div>' +
+      '<div><b>끝</b> 모든 상담이 종료되었습니다. 다음 상담은 ○시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.</div>' +
+      '<div><b>시작 5분 전</b> 5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.</div>' +
       '</div>';
+    if(voiceOn()){
+      var plan = voicePlan();
+      var mins = Object.keys(plan).map(Number).sort(function(a,b){ return a-b; });
+      html += '<div class="voice-lines" style="margin-top:8px;">';
+      html += '<div style="margin-bottom:4px;"><b style="min-width:0;">오늘 나갈 안내</b></div>';
+      if(!mins.length){
+        html += '<div>오늘 등록된 일정이 없어서 안내가 나가지 않습니다.</div>';
+      } else {
+        mins.forEach(function(m){
+          html += '<div><b>'+pad2(Math.floor(m/60))+':'+pad2(m%60)+'</b> '+esc(plan[m].slice(0, 26))+'…</div>';
+        });
+      }
+      html += '</div>';
+    }
     html += '<button class="btn btn-line btn-sm" id="attend-voicetest" style="margin-top:10px;width:auto;">안내 음성 시험 재생</button>';
     html += '</div>';
 
