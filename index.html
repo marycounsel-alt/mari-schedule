@@ -2816,11 +2816,19 @@
   }
   var VOICE_HELP = '풀리키오스크 → Settings → Advanced Web Settings → ' +
     '「Enable JavaScript Interface」를 켜주세요.';
+  var ttsInited = false;
   function speak(text){
     var way = speakWay();
     if(way === 'fully' || way === 'fullykiosk'){
       var api = (way === 'fully') ? window.fully : window.FullyKiosk;
-      try{ api.textToSpeech(text, 'ko-KR'); return true; }catch(e){}
+      if(!ttsInited){
+        ttsInited = true;
+        try{ if(typeof api.initTts === 'function') api.initTts(); }catch(e){}
+      }
+      // 언어를 지정하지 않습니다.
+      // 'ko-KR' 처럼 못 박으면 그 음성이 기기에 없을 때
+      // "TTS failed or locale not available" 로 끝나버려요.
+      // 태블릿에 설정된 기본 음성(한국어)으로 읽게 둡니다.
       try{ api.textToSpeech(text); return true; }catch(e){}
       return false;
     }
@@ -3671,7 +3679,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-20 c';
+  var APP_VERSION = '2026-12-20 d';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
