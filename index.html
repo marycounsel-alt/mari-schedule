@@ -522,6 +522,11 @@
     cursor:default; padding-left:10px;
   }
   .label-check.done::before{ content:'✓ '; font-weight:900; }
+  .voice-warn{
+    margin-top:10px; padding:11px 13px; border-radius:10px;
+    border:1px solid var(--danger); color:var(--danger);
+    font-size:.82rem; line-height:1.7;
+  }
   .voice-lines{
     margin-top:10px; padding:10px 12px; border-radius:10px;
     background:var(--surface-2); font-size:.78rem; line-height:1.75; color:var(--ink-soft);
@@ -2796,25 +2801,38 @@
   function setVoiceOn(on){
     try{ on ? localStorage.setItem(VOICE_KEY, '1') : localStorage.removeItem(VOICE_KEY); }catch(e){}
   }
-  // 키오스크 앱(풀리키오스크)에는 읽어주는 기능이 따로 있어요. 그게 가장 확실합니다.
-  // 없으면 브라우저가 가진 음성으로 넘어갑니다.
+  /* 무엇으로 읽어줄 수 있는지 미리 봐둡니다.
+       'fully' — 키오스크 앱(풀리키오스크)의 읽어주기. 태블릿에서는 이것뿐이에요.
+       'web'   — 브라우저가 가진 음성 (PC·폰 크롬에는 있습니다)
+       ''      — 못 읽음
+     안드로이드 웹뷰에는 speechSynthesis 가 아예 없습니다. 그래서 태블릿에서는
+     풀리키오스크의 Advanced Web Settings → Enable JavaScript Interface 를
+     켜야만 소리가 납니다. */
+  function speakWay(){
+    try{ if(window.fully && typeof window.fully.textToSpeech === 'function') return 'fully'; }catch(e){}
+    try{ if(window.FullyKiosk && typeof window.FullyKiosk.textToSpeech === 'function') return 'fullykiosk'; }catch(e){}
+    try{ if(window.speechSynthesis && window.SpeechSynthesisUtterance) return 'web'; }catch(e){}
+    return '';
+  }
+  var VOICE_HELP = '풀리키오스크 → Settings → Advanced Web Settings → ' +
+    '「Enable JavaScript Interface」를 켜주세요.';
   function speak(text){
-    try{
-      if(window.fully && typeof window.fully.textToSpeech === 'function'){
-        try{ window.fully.textToSpeech(text, 'ko_KR'); }
-        catch(e){ window.fully.textToSpeech(text); }
-        return true;
-      }
-    }catch(e){}
-    try{
-      if(window.speechSynthesis && window.SpeechSynthesisUtterance){
+    var way = speakWay();
+    if(way === 'fully' || way === 'fullykiosk'){
+      var api = (way === 'fully') ? window.fully : window.FullyKiosk;
+      try{ api.textToSpeech(text, 'ko-KR'); return true; }catch(e){}
+      try{ api.textToSpeech(text); return true; }catch(e){}
+      return false;
+    }
+    if(way === 'web'){
+      try{
         var u = new SpeechSynthesisUtterance(text);
         u.lang = 'ko-KR'; u.rate = 0.95;
         window.speechSynthesis.cancel();
         window.speechSynthesis.speak(u);
         return true;
-      }
-    }catch(e){}
+      }catch(e){}
+    }
     return false;
   }
 
@@ -3653,7 +3671,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-20 b';
+  var APP_VERSION = '2026-12-20 c';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -5992,6 +6010,10 @@
       '<div><b>끝</b> 모든 상담이 종료되었습니다. 다음 상담은 ○시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.</div>' +
       '<div><b>시작 5분 전</b> 5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.</div>' +
       '</div>';
+    if(voiceOn() && !speakWay()){
+      html += '<div class="voice-warn"><b>이 기기에서는 소리가 안 납니다.</b><br/>' +
+        esc(VOICE_HELP) + '<br/>켠 다음 아래 「시험 재생」으로 확인해주세요.</div>';
+    }
     if(voiceOn()){
       var plan = voicePlan();
       var mins = Object.keys(plan).map(Number).sort(function(a,b){ return a-b; });
@@ -7334,7 +7356,7 @@
       var ok = speak('모든 상담이 종료되었습니다. 다음 상담은 정시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.');
       showToast(ok
         ? '소리가 안 들리면 태블릿 미디어 볼륨을 올려주세요.'
-        : '이 기기에서는 읽어주기를 쓸 수 없어요. 태블릿에서 다시 해보세요.');
+        : '소리를 낼 수 없어요. ' + VOICE_HELP);
     });
 
     var ps = document.getElementById('attend-parksame');
