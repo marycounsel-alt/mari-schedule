@@ -1088,6 +1088,7 @@
   .kind-badge.interp{ color:var(--tag-4); background:var(--tag-4-soft); }
   .kind-badge.cancel{ color:var(--danger); background:var(--danger-soft); }
   .kind-badge.makeup{ color:var(--tag-2); background:var(--tag-2-soft); }
+  .kind-badge.sess{ color:var(--tag-3); background:var(--tag-3-soft); }
   .cal-kind{ flex:none; font-weight:800; color:var(--tag-1); }
   .cal-kind.interp{ color:var(--tag-4); }
   .cal-kind.cancel{ color:var(--danger); }
@@ -3679,7 +3680,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-20 d';
+  var APP_VERSION = '2026-12-20 e';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -4063,6 +4064,9 @@
       out += '<div class="title">'+esc(e.title||'상담')+
         (cl?'<button class="client-info-btn" data-clientinfo="'+esc(cl.id)+'" title="내담자 정보">i</button>':'')+
         (kindOf(e)?'<span class="kind-badge'+(kindOf(e)==='interp'?' interp':'')+'">'+kindLabel(e)+'</span>':'')+
+        // 한 번에 여러 회기를 차감하는 일정은 눈에 띄게 적어줍니다.
+        // 검사·해석은 회차를 안 세어서 이 배지가 없으면 몇 회기인지 알 길이 없어요.
+        (sessionsOf(e) > 1 ? '<span class="kind-badge sess">'+sessionsOf(e)+'회기</span>' : '')+
         (isCancelled(e)?'<span class="kind-badge cancel">당일취소</span>':'')+
         (isMakeup(e)?'<span class="kind-badge makeup">보강</span>':'')+
         (isAttended(e)?'<span class="attend-badge">출석 '+esc(hhmm(attendedAtOf(e)))+'</span>':'')+
