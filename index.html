@@ -1854,6 +1854,15 @@
   var INTERP_TYPE = '해석';
   // 일정 하나에는 둘 중 하나만 붙습니다 ('' 이면 보통 상담)
   function kindOf(e){ return e && e.isInterp ? 'interp' : (e && e.isTest ? 'test' : ''); }
+  /* 한 일정이 몇 회기인지. 보통 1회기지만, 검사처럼 한 번에 여러 회기를
+     차감하는 일정이 있어서 1~10 중에 고를 수 있게 했어요.
+     예전에 넣은 일정에는 이 항목이 없는데, 없으면 1회기로 봅니다. */
+  var MAX_SESSIONS = 10;
+  function sessionsOf(e){
+    var n = parseInt((e && e.sessions), 10);
+    if(isNaN(n) || n < 1) return 1;
+    return Math.min(MAX_SESSIONS, n);
+  }
   function kindLabel(e){ var k = kindOf(e); return k==='test' ? TEST_TYPE : (k==='interp' ? INTERP_TYPE : ''); }
   // 당일취소는 검사·해석과 달리 "어떤 상담이었는지"를 덮어쓰지 않아요.
   // 상담타입은 그대로 두고, 그 타입의 취소 건수로만 따로 셉니다.
@@ -2741,7 +2750,14 @@
         var d = String(a.date||'').localeCompare(String(b.date||''));
         return d !== 0 ? d : String(a.start||'').localeCompare(String(b.start||''));
       });
-      list.forEach(function(e, i){ map[e.id] = { n: i+1, total: list.length }; });
+      // 3회기짜리 일정은 회차를 3칸 먹습니다 (1~3회차).
+      var run = 0;
+      list.forEach(function(e){
+        var w = sessionsOf(e);
+        map[e.id] = { from: run + 1, n: run + w, w: w };
+        run += w;
+      });
+      list.forEach(function(e){ map[e.id].total = run; });
     });
     return map;
   }
@@ -3633,7 +3649,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-19 b';
+  var APP_VERSION = '2026-12-20 a';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -4020,7 +4036,7 @@
         (isCancelled(e)?'<span class="kind-badge cancel">당일취소</span>':'')+
         (isMakeup(e)?'<span class="kind-badge makeup">보강</span>':'')+
         (isAttended(e)?'<span class="attend-badge">출석 '+esc(hhmm(attendedAtOf(e)))+'</span>':'')+
-        (sn?'<span class="session-badge">이달 '+sn.n+'회차</span>':'')+'</div>';
+        (sn?'<span class="session-badge">이달 '+(sn.w > 1 ? sn.from+'~'+sn.n : sn.n)+'회차</span>':'')+'</div>';
       if(admin && !grouped) out += '<div class="who">'+esc(e.counselorName||'')+'</div>';
       if(isMakeup(e) && makeupNoteOf(e)) out += '<div class="memo makeup">보강 · '+esc(makeupNoteOf(e))+'</div>';
       if(e.memo) out += '<div class="memo">'+esc(e.memo)+'</div>';
@@ -4122,8 +4138,9 @@
        그래서 여기서 고치면 회원 관리의 그 내담자 타입도 같이 바뀝니다.
        (일정마다 따로 두면 엑셀 집계가 어긋나요)
        상담타입은 관리자와 일정 관리 권한자에게만 보입니다. */
+    html += '<div class="form-row">';
     if(canManageSchedule()){
-      html += '<div class="field">';
+      html += '<div class="field" style="flex:1 1 auto;min-width:0;">';
       html += '<div class="label-row"><label for="ef-type">상담타입</label>';
       if(!linked){
         html += '<div class="label-checks">' +
@@ -4136,11 +4153,25 @@
         esc(linked ? typeOf(linked) : '')+'"/>' +
         '<div class="ac-list" id="ef-type-ac" hidden></div></div>';
       html += '<div class="hint">'+(linked
-        ? '<b>'+esc(linked.name)+'</b> 님의 상담타입이에요. 여기서 고치면 <b>회원 관리에도 똑같이</b> 반영됩니다.'
-        : '회원 관리에 없는 이름이에요. <b>「회원 관리에도 등록」</b>을 체크하면 이 이름으로 내담자를 새로 만들고 상담타입을 붙여둡니다.')+
+        ? '고치면 <b>회원 관리에도</b> 반영돼요.'
+        : '<b>「회원 관리에도 등록」</b>을 체크하면 이 이름으로 새로 만들어요.')+
         '</div>';
       html += '</div>';
     }
+
+    /* 회기 — 보통 1회기지만 검사처럼 한 번에 여러 회기를 차감하는 일정이 있어요.
+       여기서 3을 고르면 일정 하나로 3회차가 올라가고, 엑셀에서도 3건으로 셉니다.
+       (예전처럼 같은 일정을 세 줄 만들지 않아도 돼요) */
+    html += '<div class="field" style="flex:0 0 104px;">';
+    html += '<label for="ef-sessions">회기</label><select id="ef-sessions">';
+    var sessNow = sessionsOf(entry);
+    for(var si = 1; si <= MAX_SESSIONS; si++){
+      html += '<option value="'+si+'"'+(si === sessNow ? ' selected' : '')+'>'+si+'회기</option>';
+    }
+    html += '</select></div>';
+    html += '</div>';
+    html += '<div class="hint" style="margin:-2px 0 14px;">보통 <b>1회기</b>예요. 검사처럼 한 번에 여러 회기를 차감하는 일정만 숫자를 올려주세요. ' +
+      '회차 표시와 엑셀 집계에 그대로 반영됩니다.</div>';
     html += '<div class="field"><label for="ef-date">날짜</label><input type="date" id="ef-date" value="'+esc(entry.date||'')+'"/></div>';
 
     // 출석 — 태블릿에서 찍힌 걸 선생님이 고치거나 지울 수 있게,
@@ -4485,7 +4516,7 @@
     if(!c) return 0;
     var k = 'c:'+c.id;
     var n = priorOf(c);
-    state.entries.forEach(function(e){ if(clientKey(e)===k) n++; });
+    state.entries.forEach(function(e){ if(clientKey(e)===k) n += sessionsOf(e); });
     return n;
   }
   // 앱에 등록된 일정만 (사전 횟수 제외)
@@ -4493,7 +4524,7 @@
     if(!c) return 0;
     var k = 'c:'+c.id;
     var n = 0;
-    state.entries.forEach(function(e){ if(clientKey(e)===k) n++; });
+    state.entries.forEach(function(e){ if(clientKey(e)===k) n += sessionsOf(e); });
     return n;
   }
   // 한 아이가 두 선생님께 오는 경우가 있어서 담당은 최대 2명까지 둡니다.
@@ -5562,7 +5593,8 @@
     var s = sessionMap[e.id];
     var line = (t ? t + ' ' : '') + (e.title || '(이름 없음)');
     if(kindOf(e)) line += ' [' + kindLabel(e) + ']';
-    else if(s && s.total > 1) line += ' ' + s.n + '회';
+    else if(s && s.total > 1) line += ' ' + (s.w > 1 ? s.from + '~' + s.n : s.n) + '회';
+    if(sessionsOf(e) > 1) line += ' (' + sessionsOf(e) + '회기)';
     if(isCancelled(e)) line += ' [당일취소]';
     else if(isAttended(e)) line += ' ✓';
     var who = e.counselorName || (memberById(e.counselorId) || {}).name || '';
@@ -5688,17 +5720,20 @@
       var ty = baseTypeOf(e) + (cancelled ? CANCEL_SUFFIX : '');
       var d = parseInt(String(e.date||'').slice(8,10), 10);
       if(!d) return;
+      // 3회기짜리 일정은 3건으로 셉니다 (금액도 3배가 되어야 하니까요).
+      // '전체 출석' 줄만 실제로 다녀간 횟수 그대로 1 로 셉니다.
+      var w = sessionsOf(e);
       [bucket(who), centerTotal].forEach(function(t){
         if(cancelled){
-          t.cancelAll[d] = (t.cancelAll[d]||0) + 1;
-          t.cancelSum++;
+          t.cancelAll[d] = (t.cancelAll[d]||0) + w;
+          t.cancelSum += w;
         } else {
-          t.all[d] = (t.all[d]||0) + 1;
-          t.sum++;
+          t.all[d] = (t.all[d]||0) + w;
+          t.sum += w;
           if(isAttended(e)){ t.attendAll[d] = (t.attendAll[d]||0) + 1; t.attendSum++; }
         }
         var bt = t.byType[ty];
-        if(bt){ bt.days[d] = (bt.days[d]||0) + 1; bt.sum++; }
+        if(bt){ bt.days[d] = (bt.days[d]||0) + w; bt.sum += w; }
       });
     });
 
@@ -5711,6 +5746,7 @@
     var aggRows = [];
     aggRows.push({ h:26, cells:[{ v: orgName + ' · ' + y + '년 ' + (m+1) + '월 상담사별 집계', s:'title', span:WIDTH }] });
     aggRows.push({ h:16, cells:[{ v:'상담타입별로 몇 회씩 진행했는지 하루 단위로 나눠 적었어요. 빈 칸은 0회입니다. 검사·해석은 1회성이라 별개의 줄로, 당일취소는 그 상담타입 바로 아래 줄로 셉니다.', s:'sub', span:WIDTH }] });
+    aggRows.push({ h:16, cells:[{ v:'여러 회기를 한 번에 차감하는 일정(예: 3회기)은 그 수만큼 세어집니다. 다만 「전체 출석」 줄만 실제로 다녀간 횟수 그대로 1 로 셉니다.', s:'sub', span:WIDTH }] });
     aggRows.push({ h:16, cells:[{ v:'노란 칸(맨 위 "센터 전체"의 단가)에 금액을 넣으면 아래 상담사 표에도 같이 반영되고, 금액이 자동으로 계산됩니다.', s:'sub', span:WIDTH }] });
 
     function headRow(){
@@ -5830,14 +5866,16 @@
         g.order.push(ck);
       }
       var r = g.rows[ck];
-      r.days[d] = (r.days[d] || 0) + 1;
-      r.sum++;
+      var w = sessionsOf(e);
+      r.days[d] = (r.days[d] || 0) + w;
+      r.sum += w;
     });
 
     var perRows = [];
     perRows.push({ h:26, cells:[{ v: orgName + ' · ' + y + '년 ' + (m+1) + '월 내담자별 회차', s:'title', span:WIDTH2 }] });
     perRows.push({ h:16, cells:[{ v:'담당 선생님별로 나눠 적었어요. 칸의 숫자가 그날 진행한 횟수입니다 — 2 면 그날 두 번이에요. 합계가 그 선생님 기준 이달 회차입니다.', s:'sub', span:WIDTH2 }] });
     perRows.push({ h:16, cells:[{ v:'한 아이가 두 선생님께 오면 두 분 표에 각각 1회차부터 따로 들어갑니다. 검사·해석·당일취소는 회차에 안 들어가서 여기서도 빠져요.', s:'sub', span:WIDTH2 }] });
+    perRows.push({ h:16, cells:[{ v:'여러 회기를 한 번에 차감하는 일정(예: 3회기)은 그날 칸에 3 으로 적힙니다.', s:'sub', span:WIDTH2 }] });
 
     // 집계 시트와 같은 순서로 늘어놓습니다 (없는 분은 건너뛰어요)
     var perNames = order.filter(function(n){ return perTally[n]; });
@@ -7738,6 +7776,11 @@
         isCancel: !!(cancelEl && cancelEl.checked),
         isMakeup: mkOn,
         makeupNote: mkTxt,
+        sessions: (function(){
+          var el = document.getElementById('ef-sessions');
+          var n = el ? parseInt(el.value, 10) : 1;
+          return (isNaN(n) || n < 1) ? 1 : Math.min(MAX_SESSIONS, n);
+        })(),
         updatedAt: new Date().toISOString()
       };
 
