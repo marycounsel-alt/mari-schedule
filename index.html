@@ -518,6 +518,10 @@
   }
   .park-same input{ margin-top:3px; width:17px; height:17px; flex:none; }
   .park-same b{ color:var(--ink); font-weight:800; }
+  .label-check.done{
+    cursor:default; padding-left:10px;
+  }
+  .label-check.done::before{ content:'✓ '; font-weight:900; }
   .voice-lines{
     margin-top:10px; padding:10px 12px; border-radius:10px;
     background:var(--surface-2); font-size:.78rem; line-height:1.75; color:var(--ink-soft);
@@ -3649,7 +3653,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-20 a';
+  var APP_VERSION = '2026-12-20 b';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -4138,40 +4142,28 @@
        그래서 여기서 고치면 회원 관리의 그 내담자 타입도 같이 바뀝니다.
        (일정마다 따로 두면 엑셀 집계가 어긋나요)
        상담타입은 관리자와 일정 관리 권한자에게만 보입니다. */
-    html += '<div class="form-row">';
     if(canManageSchedule()){
-      html += '<div class="field" style="flex:1 1 auto;min-width:0;">';
-      html += '<div class="label-row"><label for="ef-type">상담타입</label>';
-      if(!linked){
-        html += '<div class="label-checks">' +
-          '<label class="label-check" for="ef-addclient">' +
-          '<input type="checkbox" id="ef-addclient"/>회원 관리에도 등록</label>' +
-          '</div>';
+      html += '<div class="field">';
+      html += '<div class="label-row"><label for="ef-type">상담타입</label><div class="label-checks">';
+      if(linked){
+        // 이미 등록된 내담자예요. 칸이 통째로 사라지면 "없어졌나?" 싶어서
+        // 자리는 그대로 두고 '등록돼 있음' 으로 보여줍니다.
+        html += '<span class="label-check on done">회원 관리에 등록됨</span>';
+      } else {
+        html += '<label class="label-check" for="ef-addclient">' +
+          '<input type="checkbox" id="ef-addclient"/>회원 관리에도 등록</label>';
       }
-      html += '</div>';
+      html += '</div></div>';
       html += '<div class="ac-wrap"><input id="ef-type" autocomplete="off" placeholder="예: 일반, 바우처01" value="'+
         esc(linked ? typeOf(linked) : '')+'"/>' +
         '<div class="ac-list" id="ef-type-ac" hidden></div></div>';
       html += '<div class="hint">'+(linked
-        ? '고치면 <b>회원 관리에도</b> 반영돼요.'
-        : '<b>「회원 관리에도 등록」</b>을 체크하면 이 이름으로 새로 만들어요.')+
+        ? '<b>'+esc(linked.name)+'</b> 님의 상담타입이에요. 여기서 고치면 <b>회원 관리에도 똑같이</b> 반영됩니다.'
+        : '회원 관리에 없는 이름이에요. <b>「회원 관리에도 등록」</b>을 체크하면 이 이름으로 내담자를 새로 만들고 상담타입을 붙여둡니다.')+
         '</div>';
       html += '</div>';
     }
 
-    /* 회기 — 보통 1회기지만 검사처럼 한 번에 여러 회기를 차감하는 일정이 있어요.
-       여기서 3을 고르면 일정 하나로 3회차가 올라가고, 엑셀에서도 3건으로 셉니다.
-       (예전처럼 같은 일정을 세 줄 만들지 않아도 돼요) */
-    html += '<div class="field" style="flex:0 0 104px;">';
-    html += '<label for="ef-sessions">회기</label><select id="ef-sessions">';
-    var sessNow = sessionsOf(entry);
-    for(var si = 1; si <= MAX_SESSIONS; si++){
-      html += '<option value="'+si+'"'+(si === sessNow ? ' selected' : '')+'>'+si+'회기</option>';
-    }
-    html += '</select></div>';
-    html += '</div>';
-    html += '<div class="hint" style="margin:-2px 0 14px;">보통 <b>1회기</b>예요. 검사처럼 한 번에 여러 회기를 차감하는 일정만 숫자를 올려주세요. ' +
-      '회차 표시와 엑셀 집계에 그대로 반영됩니다.</div>';
     html += '<div class="field"><label for="ef-date">날짜</label><input type="date" id="ef-date" value="'+esc(entry.date||'')+'"/></div>';
 
     // 출석 — 태블릿에서 찍힌 걸 선생님이 고치거나 지울 수 있게,
@@ -4251,9 +4243,23 @@
     html += '</select></div>';
     html += '</div>';
 
-    html += '<div class="field"><label>종료 시간</label><div class="hm-group" style="max-width:200px;">' +
+    /* 종료 시간 옆에 회기 — 보통 1회기지만, 검사처럼 한 번에 여러 회기를
+       차감하는 일정이 있어요. 여기서 3을 고르면 일정 하나로 3회차가 올라가고
+       엑셀에서도 3건으로 셉니다 (같은 일정을 세 줄 만들지 않아도 돼요). */
+    html += '<div class="form-row">';
+    html += '<div class="field" style="flex:1 1 auto;min-width:0;"><label>종료 시간</label>' +
+      '<div class="hm-group" style="max-width:200px;">' +
       tplTimeSelect('ef-end-h', 'h', endHM) + '<span class="hm-colon">:</span>' + tplTimeSelect('ef-end-m', 'm', endHM) +
-      '</div><div class="hint">소요 시간을 고르면 종료 시간이 자동으로 맞춰져요.</div></div>';
+      '</div></div>';
+    html += '<div class="field" style="flex:0 0 104px;"><label for="ef-sessions">회기</label><select id="ef-sessions">';
+    var sessNow = sessionsOf(entry);
+    for(var si = 1; si <= MAX_SESSIONS; si++){
+      html += '<option value="'+si+'"'+(si === sessNow ? ' selected' : '')+'>'+si+'회기</option>';
+    }
+    html += '</select></div>';
+    html += '</div>';
+    html += '<div class="hint" style="margin:-4px 0 14px;">소요 시간을 고르면 종료 시간이 자동으로 맞춰져요. ' +
+      '<b>회기</b>는 보통 1회기예요 — 검사처럼 한 번에 여러 회기를 차감하는 일정만 올려주세요.</div>';
 
     // 보강 — 메모 바로 위에 둡니다
     var mkNow = isMakeup(entry);
