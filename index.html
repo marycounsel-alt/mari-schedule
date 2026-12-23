@@ -2782,20 +2782,13 @@
      녹음 파일이 아니라 글자를 그때그때 읽는 방식이라, 멘트는 아래만 고치면 돼요.
      이 태블릿에만 적용됩니다 (켜고 끈 상태를 이 기기에 저장해요). */
   var VOICE_KEY = 'mari-voice-v1';
-  var VOICE_START  = '상담이 시작되었습니다.';
-  var VOICE_PARENT = '상담이 끝났습니다. 보호자 상담이 진행됩니다.';
-  var VOICE_SOON   = '5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.';
-  function voiceAllDone(nextMin){
-    return '모든 상담이 종료되었습니다. 다음 상담은 ' + spokenTime(nextMin) +
-      '에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.';
-  }
-  // 16:00 -> "오후 4시",  10:35 -> "오전 10시 35분"
-  function spokenTime(min){
-    var h = Math.floor(min / 60), mi = min % 60;
-    var ampm = h < 12 ? '오전' : '오후';
-    var h12 = h % 12; if(h12 === 0) h12 = 12;
-    return ampm + ' ' + h12 + '시' + (mi ? ' ' + mi + '분' : '');
-  }
+  // 안내 멘트는 하나입니다. 바꾸시려면 이 줄만 고치면 돼요.
+  var VOICE_LINE = '방문하신 내담자께서는 태블릿에서 방문 확인을 해주시기 바랍니다. ' +
+    '방문 확인 후 주차 등록이 가능합니다.';
+  var VOICE_FROM = 9 * 60;      // 오전 9시
+  var VOICE_TO   = 21 * 60;     // 저녁 9시
+  var VOICE_EVERY = 15;         // 15분마다 (정각 · 15분 · 30분 · 45분)
+
   function voiceOn(){
     try{ return localStorage.getItem(VOICE_KEY) === '1'; }catch(e){ return false; }
   }
@@ -2829,7 +2822,6 @@
       // 언어를 지정하지 않습니다.
       // 'ko-KR' 처럼 못 박으면 그 음성이 기기에 없을 때
       // "TTS failed or locale not available" 로 끝나버려요.
-      // 태블릿에 설정된 기본 음성(한국어)으로 읽게 둡니다.
       try{ api.textToSpeech(text); return true; }catch(e){}
       return false;
     }
@@ -2845,54 +2837,12 @@
     return false;
   }
 
-  /* 오늘 일정에서 '몇 분에 무슨 말을 할지' 시간표를 만듭니다.
-     고정 시각(정시·40분·50분·55분)이 아니라 그날 일정에 맞춰 잡아요.
-       · 주중처럼 15:00~15:50 이면 → 15:00, 15:40, 15:50, 15:55 로 똑같이 나옵니다.
-       · 토요일처럼 09:45~10:35 이면 → 09:45, 10:25, 10:35, (다음 시작 5분 전) 로 맞춰집니다.
-     시간표를 따로 적어둘 필요가 없어요. 일정만 제대로 넣으면 알아서 따라갑니다. */
-  function voicePlan(){
-    var t = todayStr();
-    var list = [];
-    state.entries.forEach(function(e){
-      if(e.date !== t || isCancelled(e)) return;
-      var st = hmToMin(e.start);
-      if(st === null || st === undefined || isNaN(st)) return;
-      var en = hmToMin(e.end);
-      if(en === null || en === undefined || isNaN(en) || en <= st) en = st + 50;
-      list.push({ s:st, e:en });
-    });
-    var plan = {};
-    if(!list.length) return plan;
-
-    var seen = {};
-    list.forEach(function(x){ seen[x.s] = true; });
-    var startList = Object.keys(seen).map(Number).sort(function(a,b){ return a - b; });
-
-    // 한 시각에 할 말은 하나입니다. 먼저 잡힌 말이 이깁니다 (시작 > 보호자 > 예고 > 마무리).
-    function put(min, line){
-      if(min < 0 || min > 1439) return;
-      if(plan[min] === undefined) plan[min] = line;
-    }
-    startList.forEach(function(m){ put(m, VOICE_START); });          // 1) 시작
-    // 2) 다 끝난 시각 — 그때 진행 중인 상담이 없고, 뒤에 일정이 더 있을 때만.
-    //    쉬는 시간이 짧아 '5분 전 예고'와 겹치면 이쪽이 이깁니다
-    //    (다음 시작 시각을 말로 알려주니 예고까지 겸해요).
-    list.forEach(function(x){
-      var running = list.some(function(y){ return y.s <= x.e && y.e > x.e; });
-      if(running) return;
-      var next = null;
-      for(var i=0; i<startList.length; i++){
-        if(startList[i] >= x.e){ next = startList[i]; break; }
-      }
-      if(next === null) return;
-      put(x.e, voiceAllDone(next));
-    });
-    list.forEach(function(x){ put(x.e - 10, VOICE_PARENT); });       // 3) 끝나기 10분 전
-    startList.forEach(function(m){ put(m - 5, VOICE_SOON); });       // 4) 다음 시작 5분 전
-    return plan;
+  // 지금이 안내를 내보낼 시각인지 (오전 9시 ~ 저녁 9시, 15분마다)
+  function voiceDue(min){
+    if(min < VOICE_FROM || min > VOICE_TO) return false;
+    return (min % VOICE_EVERY) === 0;
   }
-
-  var voiceLast = '', voiceSaidAt = {};
+  var voiceLast = '';
   function voiceTick(){
     if(!state.kiosk || !voiceOn()) return;
     var d = new Date();
@@ -2900,18 +2850,12 @@
     var key = todayStr() + ' ' + now;
     if(voiceLast === key) return;          // 같은 분에 두 번 울리지 않게
     voiceLast = key;
-    var line = voicePlan()[now];
-    if(!line) return;
-    // 선생님마다 끝나는 시각이 조금씩 다르면 같은 말이 연달아 나올 수 있어요.
-    // 6분 안에 했던 말은 건너뜁니다.
-    var last = voiceSaidAt[line];
-    if(last !== undefined && now - last < 6) return;
-    voiceSaidAt[line] = now;
-    speak(line);
+    if(!voiceDue(now)) return;
+    speak(VOICE_LINE);
   }
   setInterval(voiceTick, 5000);
   window.__voiceTick = voiceTick;          // 점검용
-  window.__voicePlan = voicePlan;          // 점검용
+  window.__voiceDue = voiceDue;            // 점검용
 
   /* ---------------- 안내 토스트 ---------------- */
   var toastTimer = null;
@@ -3680,7 +3624,7 @@
      (예전 일정에는 이 항목이 없고, 없으면 "미출석"으로 읽혀요) */
   // 어떤 판이 돌고 있는지 바로 알 수 있게 메뉴 맨 아래에 적어둡니다.
   // 새 파일을 올렸는데 화면이 그대로일 때, 이 숫자를 보면 바로 알 수 있어요.
-  var APP_VERSION = '2026-12-20 e';
+  var APP_VERSION = '2026-12-23 b';
   // 파이어베이스 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
   var FCM_VAPID_KEY = 'BMk5gjU6b5iH3KWfwrTOxxB7_z-QSdkp8yfZkkr6MqzweaTCfYFkXI5-DW9N255ZsdXiwL7Cx36cRtkrx5eoxsM';
   var KIOSK_KEY = 'mari-kiosk-v1';
@@ -6009,36 +5953,18 @@
       '풀리키오스크처럼 새 창을 막는 앱으로 띄울 때만 켜주세요. ' +
       '이 태블릿에만 적용됩니다.</span></label>';
 
-    // 안내 음성 — 수업 종처럼 정해진 분에 태블릿이 읽어줍니다.
+    // 안내 음성 — 정해진 시각에 태블릿이 읽어줍니다.
     html += '<label class="park-same"><input type="checkbox" id="attend-voice"' +
       (voiceOn() ? ' checked' : '') + '/>' +
       '<span><b>안내 음성 켜기</b><br/>' +
-      '태블릿이 <b>그날 등록된 일정 시각에 맞춰</b> 안내 방송을 합니다. ' +
-      '시간표가 들쭉날쭉한 토요일에도 일정만 제대로 넣으면 알아서 따라갑니다. ' +
-      '이 태블릿에만 적용됩니다.</span></label>';
+      '<b>오전 9시 ~ 저녁 9시</b> 사이, <b>15분마다</b> 태블릿이 안내 방송을 합니다 ' +
+      '(정각 · 15분 · 30분 · 45분). 이 태블릿에만 적용됩니다.</span></label>';
     html += '<div class="voice-lines">' +
-      '<div><b>시작</b> 상담이 시작되었습니다.</div>' +
-      '<div><b>끝 10분 전</b> 상담이 끝났습니다. 보호자 상담이 진행됩니다.</div>' +
-      '<div><b>끝</b> 모든 상담이 종료되었습니다. 다음 상담은 ○시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.</div>' +
-      '<div><b>시작 5분 전</b> 5분 뒤 상담이 시작될 예정입니다. 내담자께서는 방문 확인을 해주십시오.</div>' +
+      '<div><b style="min-width:0;">멘트</b> ' + esc(VOICE_LINE) + '</div>' +
       '</div>';
     if(voiceOn() && !speakWay()){
       html += '<div class="voice-warn"><b>이 기기에서는 소리가 안 납니다.</b><br/>' +
         esc(VOICE_HELP) + '<br/>켠 다음 아래 「시험 재생」으로 확인해주세요.</div>';
-    }
-    if(voiceOn()){
-      var plan = voicePlan();
-      var mins = Object.keys(plan).map(Number).sort(function(a,b){ return a-b; });
-      html += '<div class="voice-lines" style="margin-top:8px;">';
-      html += '<div style="margin-bottom:4px;"><b style="min-width:0;">오늘 나갈 안내</b></div>';
-      if(!mins.length){
-        html += '<div>오늘 등록된 일정이 없어서 안내가 나가지 않습니다.</div>';
-      } else {
-        mins.forEach(function(m){
-          html += '<div><b>'+pad2(Math.floor(m/60))+':'+pad2(m%60)+'</b> '+esc(plan[m].slice(0, 26))+'…</div>';
-        });
-      }
-      html += '</div>';
     }
     html += '<button class="btn btn-line btn-sm" id="attend-voicetest" style="margin-top:10px;width:auto;">안내 음성 시험 재생</button>';
     html += '</div>';
@@ -7365,7 +7291,7 @@
     });
     var vt = document.getElementById('attend-voicetest');
     if(vt) vt.addEventListener('click', function(){
-      var ok = speak('모든 상담이 종료되었습니다. 다음 상담은 정시에 시작할 예정입니다. 내담자께서는 방문 확인을 진행해 주십시오.');
+      var ok = speak(VOICE_LINE);
       showToast(ok
         ? '소리가 안 들리면 태블릿 미디어 볼륨을 올려주세요.'
         : '소리를 낼 수 없어요. ' + VOICE_HELP);
